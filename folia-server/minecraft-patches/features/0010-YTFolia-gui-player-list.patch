@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: YTFolia <ytfolia@localhost>
+Date: Mon, 5 Oct 2026 18:46:57 +0800
+Subject: [PATCH] YTFolia gui player list
+
+diff --git a/net/minecraft/server/gui/MinecraftServerGui.java b/net/minecraft/server/gui/MinecraftServerGui.java
+index f262a7c5ae4e7d56f16f5c0f4f145a2e428abbe4..916f179615ba20cf2ed4300d63adbbcaa1277d6c 100644
+--- a/net/minecraft/server/gui/MinecraftServerGui.java
++++ b/net/minecraft/server/gui/MinecraftServerGui.java
+@@ -14,7 +14,6 @@ import java.util.Collection;
+ import java.util.concurrent.atomic.AtomicBoolean;
+ import javax.swing.JComponent;
+ import javax.swing.JFrame;
+-import javax.swing.JList;
+ import javax.swing.JPanel;
+ import javax.swing.JScrollBar;
+ import javax.swing.JScrollPane;
+@@ -104,7 +103,8 @@ public class MinecraftServerGui extends JComponent {
+     }
+ 
+     private JComponent buildPlayerPanel() {
+-        JList<?> jList = new PlayerListComponent(this.server);
++        PlayerListComponent jList = new PlayerListComponent(this.server); // YTFolia - 需要具体类型才能在关窗时停掉刷新定时器
++        this.finalizers.add(jList::close); // YTFolia - 该面板在 Folia 上由 Swing 定时器刷新
+         JScrollPane jScrollPane = new JScrollPane(jList, 22, 30);
+         jScrollPane.setBorder(new TitledBorder(new EtchedBorder(), "Players"));
+         return jScrollPane;
+diff --git a/net/minecraft/server/gui/PlayerListComponent.java b/net/minecraft/server/gui/PlayerListComponent.java
+index 5a8cd3e6b448a4472092690cf589bca10b142126..c6a8fb8f437c6d105bb63c8c6b681cbfb5f710b2 100644
+--- a/net/minecraft/server/gui/PlayerListComponent.java
++++ b/net/minecraft/server/gui/PlayerListComponent.java
+@@ -2,26 +2,42 @@ package net.minecraft.server.gui;
+ 
+ import java.util.Vector;
+ import javax.swing.JList;
++import javax.swing.Timer;
+ import net.minecraft.server.MinecraftServer;
+ 
+ public class PlayerListComponent extends JList<String> {
+     private final MinecraftServer server;
+-    private int tickCount;
++    private final Timer timer; // YTFolia - Folia 上 tickables 永远不会被排空，改用独立 Swing 定时器刷新
+ 
+     public PlayerListComponent(MinecraftServer server) {
+         this.server = server;
+-        server.addTickable(this::tick);
++        // YTFolia start - 原版写法 server.addTickable(this::tick) 在 Folia 上永远不会被调用
++        // （MinecraftServer#tick 中排空 tickables 的循环被 if (false) 关掉），导致 GUI 的 Players 面板永远为空。
++        // 这里与 StatsComponent 一致，改用 Swing 定时器：回调运行在 EDT 上，因此 setListData 是线程安全的。
++        this.timer = new Timer(1000, actionEvent -> this.tick()); // 原版为每 20 tick 刷新一次，等价 1000 毫秒
++        this.timer.start();
++        // YTFolia end
+     }
+ 
+     public void tick() {
+-        if (this.tickCount++ % 20 == 0) {
+-            Vector<String> list = new Vector<>();
++        // YTFolia start - getPlayers() 返回的是活列表，玩家可能在其它区域线程上线/下线，取快照失败就跳过这一轮
++        Vector<String> list = new Vector<>();
+ 
++        try {
+             for (int i = 0; i < this.server.getPlayerList().getPlayers().size(); i++) {
+                 list.add(this.server.getPlayerList().getPlayers().get(i).getGameProfile().name());
+             }
+-
+-            this.setListData(list);
++        } catch (Throwable ex) {
++            return;
+         }
++
++        this.setListData(list);
++        // YTFolia end
++    }
++
++    // YTFolia start - 关闭窗口时停掉定时器
++    public void close() {
++        this.timer.stop();
+     }
++    // YTFolia end
+ }
