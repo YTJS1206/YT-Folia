@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: userName <userEmail>
+Date: Mon, 5 Oct 2026 08:34:58 +0800
+Subject: [PATCH] YTFolia world unload and window title fix
+
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index c81d821d19f730342faad00f03f570961802390b..f779de1b99aa030ba83cf4960ddb0d6def9c9dfe 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -500,7 +500,20 @@ public final class CraftServer implements Server {
+         if (title == null) {
+             return;
+         }
+-        org.bukkit.Bukkit.getAsyncScheduler().runDelayed(org.bukkit.Bukkit.getPluginManager().getPlugin("YTFolia"), task -> {
++        // 注意：绝对不能用 Bukkit/Folia 的调度器。
++        // 本方法在 CraftServer 构造阶段被调用，此时插件管理器还没注册任何插件，
++        // getPlugin("YTFolia") 返回 null，而 Folia 的 AsyncScheduler.runDelayed 会用
++        // Objects.requireNonNull 校验插件参数，直接抛 NullPointerException 导致服务器崩溃。
++        // 改用普通守护线程：不依赖插件管理器，也不占用 tick 线程，服务器关闭时自动结束。
++        final String windowTitle = title;
++        final java.util.logging.Logger logger = this.getLogger();
++        final Thread thread = new Thread(() -> {
++            try {
++                Thread.sleep(3000L);
++            } catch (final InterruptedException ex) {
++                Thread.currentThread().interrupt();
++                return;
++            }
+             boolean applied = false;
+             try {
+                 for (final java.awt.Window window : java.awt.Window.getWindows()) {
+@@ -510,18 +523,20 @@ public final class CraftServer implements Server {
+                     if (!"Minecraft server".equals(window.getName())) {
+                         continue;
+                     }
+-                    ((javax.swing.JFrame) window).setTitle(title);
+-                    window.setName(title);
++                    ((javax.swing.JFrame) window).setTitle(windowTitle);
++                    window.setName(windowTitle);
+                     applied = true;
+                 }
+             } catch (final Throwable ex) {
+-                this.getLogger().warning("[YTFolia] \u6539\u7a97\u53e3\u6807\u9898\u5931\u8d25\uff1a" + ex);
++                logger.warning("[YTFolia] \u6539\u7a97\u53e3\u6807\u9898\u5931\u8d25\uff1a" + ex);
+                 return;
+             }
+             if (applied) {
+-                this.getLogger().info("[YTFolia] \u5df2\u628a\u670d\u52a1\u7aef\u7a97\u53e3\u6807\u9898\u6539\u4e3a\uff1a" + title);
++                logger.info("[YTFolia] \u5df2\u628a\u670d\u52a1\u7aef\u7a97\u53e3\u6807\u9898\u6539\u4e3a\uff1a" + windowTitle);
+             }
+-        }, 3L, java.util.concurrent.TimeUnit.SECONDS);
++        }, "YTFolia-WindowTitle");
++        thread.setDaemon(true);
++        thread.start();
+     }
+     public boolean getCommandBlockOverride(String command) {
+         return this.overrideAllCommandBlockCommands || this.commandsConfiguration.getStringList("command-block-overrides").contains(command);
+@@ -1398,11 +1413,14 @@ public final class CraftServer implements Server {
+ 
+     @Override
+     public boolean unloadWorld(World world, boolean save) {
+-        if (true) throw new UnsupportedOperationException(); // Folia - not implemented properly yet
++        // YTFolia start - implement world unloading for regionised threading
+         //Preconditions.checkState(!this.console.isIteratingOverLevels, "Cannot unload a world while worlds are being ticked"); // Paper - Cat - Temp disable. We'll see how this goes.
+         if (world == null) {
+             return false;
+         }
++        // YTFolia - the regionised server and the chunk system may only be touched from the global tick thread
++        io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Cannot unload a world off the global tick thread");
++        // YTFolia end
+ 
+         ServerLevel handle = ((CraftWorld) world).getHandle();
+ 
+@@ -1423,6 +1441,10 @@ public final class CraftServer implements Server {
+             return false;
+         }
+ 
++        // YTFolia start - deregister from the regionised server before the world is torn down
++        io.papermc.paper.threadedregions.RegionizedServer.getInstance().removeWorld(handle);
++        // YTFolia end
++
+         try {
+             if (save) {
+                 handle.save(null, true, false); // Paper - Fix saving in unloadWorld

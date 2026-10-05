@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: userName <userEmail>
+Date: Mon, 5 Oct 2026 08:34:58 +0800
+Subject: [PATCH] YTFolia regionized remove world
+
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 17108636a5728efe98a064001e00e3ca098b1f51..c33d71db90bf950b031074340dc42156864cc0da 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -62,6 +62,12 @@ public final class RegionizedServer {
+         this.worlds.add(world);
+     }
+ 
++    // YTFolia start - allow unloading worlds at runtime
++    public boolean removeWorld(final ServerLevel world) {
++        return this.worlds.remove(world);
++    }
++    // YTFolia end
++
+     public void init() {
+         // call init event _before_ scheduling anything
+         new RegionizedServerInitEvent().callEvent();
