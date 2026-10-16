@@ -23,16 +23,21 @@ diff --git a/io/papermc/paper/threadedregions/commands/CommandRegionMspt.java b/
 new file mode 100644
 --- /dev/null
 +++ b/io/papermc/paper/threadedregions/commands/CommandRegionMspt.java
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,393 @@
 +package io.papermc.paper.threadedregions.commands;
 +
 +import ca.spottedleaf.moonrise.common.time.TickData;
++import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 +import io.papermc.paper.threadedregions.ThreadedRegionizer;
 +import io.papermc.paper.threadedregions.TickRegionScheduler;
 +import io.papermc.paper.threadedregions.TickRegions;
++import it.unimi.dsi.fastutil.longs.LongArrayList;
++import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 +import net.kyori.adventure.text.Component;
 +import net.kyori.adventure.text.format.NamedTextColor;
 +import net.kyori.adventure.text.format.TextColor;
++import net.minecraft.core.particles.DustParticleOptions;
++import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 +import net.minecraft.server.level.ServerLevel;
 +import net.minecraft.server.level.ServerPlayer;
 +import net.minecraft.world.level.ChunkPos;
@@ -45,6 +50,7 @@ new file mode 100644
 +import java.text.DecimalFormat;
 +import java.util.Collections;
 +import java.util.List;
++import java.util.Map;
 +import java.util.Set;
 +import java.util.UUID;
 +import java.util.concurrent.ConcurrentHashMap;
@@ -82,6 +88,29 @@ new file mode 100644
 +
 +    private static final TextColor LABEL = TextColor.color(104, 177, 240);
 +    private static final TextColor VALUE = TextColor.color(145, 198, 243);
++
++    // ==================================================================
++    //  区域边界可视化（效果类似 F3+G 的区块边界，但画的是"区域"的边界）
++    // ==================================================================
++
++    /** 区域边界用的金色粒子；"我脚下这个区块"用的青色粒子。 */
++    private static final DustParticleOptions BORDER_PARTICLE = new DustParticleOptions(0xFFAA00, 1.0F);
++    private static final DustParticleOptions CHUNK_PARTICLE = new DustParticleOptions(0x33FFFF, 0.8F);
++
++    /** 画线时每隔多少方块放一个粒子（越小越密、发包越多）。 */
++    private static final int BORDER_STEP = 4;
++
++    /** 单次刷新最多发多少个粒子包（区域边界太长时兜底，防止刷屏）。 */
++    private static final int MAX_PARTICLES_PER_REFRESH = 400;
++
++    /** 区域区块集合的缓存有效期：区域形状会随玩家走动发生变化，1 秒足够新。 */
++    private static final long CHUNK_CACHE_NANOS = 1_000_000_000L;
++
++    /** 区域 id -> 它拥有的区块集合（带时间戳）。 */
++    private static final Map<Long, CachedChunks> OWNED_CHUNKS = new ConcurrentHashMap<>();
++
++    private record CachedChunks(LongOpenHashSet chunks, long stamp) {
++    }
 +
 +    public CommandRegionMspt() {
 +        super("regionmspt");
@@ -227,6 +256,147 @@ new file mode 100644
 +            .append(Component.text("  区域 #" + regionId + " " + location + "  ", LABEL))
 +            .append(Component.text("区块 " + stats.getChunkCount() + " 玩家 " + stats.getPlayerCount() + " 实体 " + stats.getEntityCount(), VALUE))
 +            .build()), true);
++
++        // 顺带把"我所在的区域"的边界画出来（金色），脚下这个区块描一圈（青色）
++        if (com.destroystokyo.paper.profile.CraftPlayerProfile.regionMsptShowBorder) {
++            drawRegionBorder(player, region);
++        }
++    }
++
++    /**
++     * 在玩家周围把他所在区域的边界"画"出来。
++     *
++     * <p>做法和 F3+G 看到的区块边界一个思路：区域的组成单位是区块，
++     * 只要某个区块的<b>邻居不属于本区域</b>，那条边就是区域边界，于是在这条边上撒粒子。
++     * 只画玩家周围 {@code region-mspt-border-radius} 格以内的部分（区域可能很大），
++     * 另外把玩家脚下的区块单独描一圈当参照物。
++     *
++     * <p>粒子是直接给这个玩家发 {@link ClientboundLevelParticlesPacket} 包的，
++     * 不碰世界、也不读别人区域的区块，所以在玩家自己的区域线程上调用是安全的
++     * （本方法由 {@code ServerPlayer#tick()} 间接调用）。
++     *
++     * @param player 玩家
++     * @param region 玩家所在的区域
++     */
++    private static void drawRegionBorder(final ServerPlayer player,
++                                         final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region) {
++        final LongOpenHashSet owned = ownedChunksOf(region);
++        if (owned == null || owned.isEmpty()) {
++            return;
++        }
++
++        final double px = player.getX();
++        final double py = Math.floor(player.getY()) + 0.1;
++        final double pz = player.getZ();
++
++        final int radius = Math.max(8, Math.min(128, com.destroystokyo.paper.profile.CraftPlayerProfile.regionMsptBorderRadius));
++        final int minChunkX = ((int) Math.floor(px) - radius) >> 4;
++        final int maxChunkX = ((int) Math.floor(px) + radius) >> 4;
++        final int minChunkZ = ((int) Math.floor(pz) - radius) >> 4;
++        final int maxChunkZ = ((int) Math.floor(pz) + radius) >> 4;
++
++        int budget = MAX_PARTICLES_PER_REFRESH;
++
++        for (int cx = minChunkX; cx <= maxChunkX && budget > 0; cx++) {
++            for (int cz = minChunkZ; cz <= maxChunkZ && budget > 0; cz++) {
++                if (!owned.contains(CoordinateUtils.getChunkKey(cx, cz))) {
++                    continue;
++                }
++                final double minX = cx << 4;
++                final double maxX = minX + 16.0D;
++                final double minZ = cz << 4;
++                final double maxZ = minZ + 16.0D;
++
++                // 四个方向：邻居区块不属于本区域 -> 这条边是区域边界
++                if (!owned.contains(CoordinateUtils.getChunkKey(cx - 1, cz))) {
++                    budget = drawLine(player, BORDER_PARTICLE, minX, minZ, minX, maxZ, py, px, pz, radius, budget);
++                }
++                if (!owned.contains(CoordinateUtils.getChunkKey(cx + 1, cz))) {
++                    budget = drawLine(player, BORDER_PARTICLE, maxX, minZ, maxX, maxZ, py, px, pz, radius, budget);
++                }
++                if (!owned.contains(CoordinateUtils.getChunkKey(cx, cz - 1))) {
++                    budget = drawLine(player, BORDER_PARTICLE, minX, minZ, maxX, minZ, py, px, pz, radius, budget);
++                }
++                if (!owned.contains(CoordinateUtils.getChunkKey(cx, cz + 1))) {
++                    budget = drawLine(player, BORDER_PARTICLE, minX, maxZ, maxX, maxZ, py, px, pz, radius, budget);
++                }
++            }
++        }
++
++        // 玩家自己站的区块，单独描一圈（区域很大时也有个参照）
++        if (budget > 0) {
++            final double minX = ((int) Math.floor(px) >> 4) << 4;
++            final double minZ = ((int) Math.floor(pz) >> 4) << 4;
++            final double maxX = minX + 16.0D;
++            final double maxZ = minZ + 16.0D;
++            budget = drawLine(player, CHUNK_PARTICLE, minX, minZ, maxX, minZ, py, px, pz, radius, budget);
++            budget = drawLine(player, CHUNK_PARTICLE, maxX, minZ, maxX, maxZ, py, px, pz, radius, budget);
++            budget = drawLine(player, CHUNK_PARTICLE, minX, maxZ, maxX, maxZ, py, px, pz, radius, budget);
++            drawLine(player, CHUNK_PARTICLE, minX, minZ, minX, maxZ, py, px, pz, radius, budget);
++        }
++    }
++
++    /**
++     * 从 (x1,z1) 画到 (x2,z2)，每 {@link #BORDER_STEP} 格放一个粒子。
++     *
++     * @param y      粒子高度（玩家脚底略上方）
++     * @param radius 只画离玩家这个距离以内的点
++     * @param budget 剩余可发包数
++     * @return 剩余可发包数
++     */
++    private static int drawLine(final ServerPlayer player, final DustParticleOptions particle,
++                                final double x1, final double z1, final double x2, final double z2,
++                                final double y, final double px, final double pz,
++                                final int radius, final int budget) {
++        final double dx = x2 - x1;
++        final double dz = z2 - z1;
++        final double length = Math.max(Math.abs(dx), Math.abs(dz));
++        final int steps = Math.max(1, (int) Math.round(length / BORDER_STEP));
++        int remaining = budget;
++        for (int i = 0; i <= steps && remaining > 0; i++) {
++            final double t = (double) i / (double) steps;
++            final double x = x1 + dx * t;
++            final double z = z1 + dz * t;
++            if (Math.abs(x - px) > radius || Math.abs(z - pz) > radius) {
++                continue;
++            }
++            player.connection.send(new ClientboundLevelParticlesPacket(particle, false, true, x, y, z, 0.0F, 0.0F, 0.0F, 0.0F, 1));
++            remaining--;
++        }
++        return remaining;
++    }
++
++    /**
++     * 取某个区域拥有的区块集合（带 1 秒缓存）。
++     *
++     * <p>{@code getOwnedChunks()} 内部会拿区域化读锁，所以从区域线程调用是安全的；
++     * 但区域区块集合可能很大，因此缓存 1 秒，避免每 10 tick 就整份复制一次。
++     *
++     * @param region 区域
++     * @return 区块键集合（{@code CoordinateUtils.getChunkKey(x, z)}）
++     */
++    private static LongOpenHashSet ownedChunksOf(final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region) {
++        final long id = region.getData().id;
++        final long now = System.nanoTime();
++
++        final CachedChunks cached = OWNED_CHUNKS.get(id);
++        if (cached != null && (now - cached.stamp()) < CHUNK_CACHE_NANOS) {
++            return cached.chunks();
++        }
++
++        final LongArrayList keys = region.getOwnedChunks();
++        if (keys == null) {
++            return null;
++        }
++        final LongOpenHashSet set = new LongOpenHashSet(keys.size());
++        set.addAll(keys);
++
++        // 区域 id 会随区域合并/拆分不断增加，缓存太大时清一次，避免长期占内存
++        if (OWNED_CHUNKS.size() > 512) {
++            OWNED_CHUNKS.clear();
++        }
++        OWNED_CHUNKS.put(id, new CachedChunks(set, now));
++        return set;
 +    }
 +
 +    @Override
