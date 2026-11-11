@@ -1,217 +1,136 @@
 <div align=center>
     <img src="./folia.png">
     <br /><br />
-    <p>Fork of <a href="https://github.com/PaperMC/Paper">Paper</a> which adds regionised multithreading to the dedicated server.</p>
+    <p><a href="https://github.com/PaperMC/Paper">Paper</a> 的分支，为专用服务器添加了区域化多线程。</p>
 </div>
 
-## Overview
+概述
 
-Folia groups nearby loaded chunks to form an "independent region."
-See [the PaperMC documentation](https://docs.papermc.io/folia/reference/region-logic) for exact details on how Folia
-will group nearby chunks.
-Each independent region has its own tick loop, which is ticked at the
-regular Minecraft tickrate (20TPS). The tick loops are executed
-on a thread pool in parallel. There is no main thread anymore, 
-as each region effectively has its own "main thread" that executes
-the entire tick loop.
+Folia 会将附近已加载的区块分组，形成一个“独立区域”。
+关于 Folia 如何对附近区块进行分组的准确细节，请参阅 PaperMC 文档。
+每个独立区域都有自己的 tick 循环，并按照常规 Minecraft tick 速率（20TPS）进行 tick。
+这些 tick 循环会在一个线程池中并行执行。现在不再有主线程，
+因为每个区域实际上都有自己的“主线程”，负责执行整个 tick 循环。
 
-For a server with many spread out players, Folia will create many
-spread out regions and tick them all in parallel on a configurable sized
-threadpool. Thus, Folia should scale well for servers like this.
+对于玩家分布很分散的服务器，Folia 会创建许多分散的区域，并在一个可配置大小的线程池上并行地对它们进行 tick。因此，Folia 应该能很好地扩展到这类服务器。
 
-Folia is also its own project, this will not be merged into Paper
-for the foreseeable future. 
+Folia 也是一个独立项目，在可预见的未来不会合并进 Paper。
 
-A more detailed but abstract overview: [Project overview](https://docs.papermc.io/folia/reference/overview).
+更详细但更抽象的概述：项目概述。
 
-## FAQ
+常见问题
 
-### What server types can benefit from Folia?
-Server types that naturally spread players out, 
-like skyblock or SMP, will benefit the most from Folia. The server
-should have a sizeable player count, too.
+哪些服务器类型能从 Folia 中受益？
 
-### What hardware will Folia run best on?
-Ideally, at least 16 _cores_ (not threads).
+自然会让玩家分散的服务器类型，比如空岛或 SMP，将从 Folia 中受益最多。服务器也应当有相当数量的玩家。
 
-### How to best configure Folia?
-First, it is recommended that the world is pre-generated so that the number
-of chunk system worker threads required is reduced greatly.
+Folia 最适合在什么硬件上运行？
 
-The following is a _very rough_ estimation based off of the testing
-done before Folia was released on the test server we ran that
-had ~330 players peak. So, it is not exact and will require further tuning - 
-just take it as a starting point.
+理想情况下，至少要有 16 个核心（不是线程）。
 
-The total number of cores on the machine available should be 
-taken into account. Then, allocate threads for: 
-- netty IO :~4 per 200-300 players
-- chunk system io threads: ~3 per 200-300 players
-- chunk system workers if pre-generated, ~2 per 200-300 players
-- There is no best guess for chunk system workers if not pre-generated, as
-  on the test server we ran we gave 16 threads but chunk generation was still
-  slow at ~300 players.
-- GC Settings: ???? But, GC settings _do_ allocate concurrent threads, and you need
-  to know exactly how many. This is typically through the `-XX:ConcGCThreads=n` flag. Do not
-  confuse this flag with `-XX:ParallelGCThreads=n`, as parallel GC threads only run when
-  the application is paused by GC and as such should not be taken into account.
+如何最好地配置 Folia？
 
-After all of that allocation, the remaining cores on the system until 80%
-allocation (total threads allocated < 80% of cpus available) can be
-allocated to tickthreads (under global config, threaded-regions.threads). 
+首先，建议预生成世界，这样可以大幅减少所需的区块系统工作线程数量。
 
-The reason you should not allocate more than 80% of the cores is due to the
-fact that plugins or even the server may make use of additional threads 
-that you cannot configure or even predict.
+以下是根据 Folia 发布前我们在测试服务器上所做测试得出的非常粗略的估算，该测试服务器峰值约有 330 名玩家。因此，这并不精确，还需要进一步调优——仅将其作为起点。
 
-Additionally, the above is all a rough guess based on player count, but
-it is very likely that the thread allocation will not be ideal, and you 
-will need to tune it based on usage of the threads that you end up seeing.
+应考虑到机器上可用的总核心数。然后为以下项目分配线程：
 
-## Plugin compatibility
+· netty IO：每 200-300 名玩家约 4 个
+· 区块系统 IO 线程：每 200-300 名玩家约 3 个
+· 如果已预生成，区块系统工作线程：每 200-300 名玩家约 2 个
+· 如果未预生成，区块系统工作线程没有最佳估算值，因为在我们运行的测试服务器上，我们给了 16 个线程，但在约 300 名玩家时区块生成仍然很慢。
+· GC 设置：？？？？但是，GC 设置确实会分配并发线程，你需要确切知道有多少。这通常通过 -XX:ConcGCThreads=n 标志设置。不要将此标志与 -XX:ParallelGCThreads=n 混淆，因为并行 GC 线程只在应用程序被 GC 暂停时运行，因此不应计入。
 
-There is no more main thread. I expect _every_ single plugin
-that exists to require _some_ level of modification to function
-in Folia. Additionally, multithreading of _any kind_ introduces
-possible race conditions in plugin held data - so, there are bound
-to be changes that need to be made.
+完成所有这些分配后，系统剩余核心直到 80% 分配率（总分配线程数 < 可用 CPU 的 80%）都可以分配给 tickthreads（在全局配置中的 threaded-regions.threads 下）。
 
-So, have your expectations for compatibility at 0.
+不应分配超过 80% 核心的原因是，插件甚至服务器可能会使用你无法配置甚至无法预测的额外线程。
 
-## API plans
+此外，以上全都是基于玩家数量的粗略猜测，但线程分配很可能并不理想，你需要根据最终看到的线程使用情况进行调优。
 
-Currently, there is a lot of API that relies on the main thread. 
-I expect basically zero plugins that are compatible with Paper to 
-be compatible with Folia. However, there are plans to add API that 
-would allow Folia plugins to be compatible with Paper.
+插件兼容性
 
-For example, the Bukkit Scheduler. The Bukkit Scheduler inherently
-relies on a single main thread. Folia's RegionScheduler and Folia's
-EntityScheduler allow scheduling of tasks to the "next tick" of whatever
-region "owns" either a location or an entity. These could be implemented
-on regular Paper, except they schedule to the main thread - in both cases,
-the execution of the task will occur on the thread that "owns" the
-location or entity. This concept applies in general, as the current Paper
-(single threaded) can be viewed as one giant "region" that encompasses
-all chunks in all worlds. 
+不再有主线程。我预计每一个现有插件都需要某种程度的修改才能在 Folia 中运行。此外，任何形式的多线程都会在插件持有的数据中引入可能的竞态条件——所以，必然会有需要修改的地方。
 
-It is not yet decided whether to add this API to Paper itself directly
-or to Paperlib.
+因此，请将兼容性预期设为 0。
 
-### The new rules
+API 计划
 
-First, Folia breaks many plugins. To aid users in figuring out which
-plugins work, only plugins that have been explicitly marked by the
-author(s) to work with Folia will be loaded. By placing
-"folia-supported: true" into the plugin's plugin.yml, plugin authors
-can mark their plugin as compatible with regionised multithreading.
+目前，有大量 API 依赖主线程。
+我预计基本上没有任何与 Paper 兼容的插件会与 Folia 兼容。不过，有计划添加 API，使 Folia 插件能够与 Paper 兼容。
 
-The other important rule is that the regions tick in _parallel_, and not 
-_concurrently_. They do not share data, they do not expect to share data,
-and sharing of data _will_ cause data corruption. 
-Code that is running in one region under no circumstance can 
-be accessing or modifying data that is in another region. Just 
-because multithreading is in the name, it doesn't mean that everything 
-is now thread-safe. In fact, there are only a _few_ things that were 
-made thread-safe to make this happen. As time goes on, the number 
-of thread context checks will only grow, even _if_ it comes at a 
-performance penalty - _nobody_ is going to use or develop for a 
-server platform that is buggy as hell, and the only way to 
-prevent and find these bugs is to make bad accesses fail _hard_ at the 
-source of the bad access.
+例如，Bukkit Scheduler。Bukkit Scheduler 本质上依赖单一主线程。Folia 的 RegionScheduler 和 Folia 的 EntityScheduler 允许将任务调度到“拥有”某个位置或某个实体的区域的“下一 tick”。这些可以在普通 Paper 上实现，只是它们会调度到主线程——在两种情况下，任务的执行都会发生在“拥有”该位置或实体的线程上。这个概念普遍适用，因为当前 Paper（单线程）可以被视为一个巨大的“区域”，涵盖所有世界中的所有区块。
 
-This means that Folia compatible plugins need to take advantage of 
-API like the RegionScheduler and the EntityScheduler to ensure 
-their code is running on the correct thread context.
+目前尚未决定是直接将此 API 添加到 Paper 本身，还是添加到 Paperlib。
 
-In general, it is safe to assume that a region owns chunk data
-in an approximate 8 chunks from the source of an event (i.e. player
-breaks block, can probably access 8 chunks around that block). But,
-this is not guaranteed - plugins should take advantage of upcoming
-thread-check API to ensure correct behavior.
+新规则
 
-The only guarantee of thread-safety comes from the fact that a
-single region owns data in certain chunks - and if that region is
-ticking, then it has full access to that data. This data is 
-specifically entity/chunk/poi data, and is entirely unrelated
-to **ANY** plugin data.
+首先，Folia 会破坏许多插件。为了帮助用户判断哪些插件可用，只有被作者明确标记为可与 Folia 一起工作的插件才会被加载。通过在插件的 plugin.yml 中添加
+folia-supported: true，插件作者可以将自己的插件标记为兼容区域化多线程。
 
-Normal multithreading rules apply to data that plugins store/access
-their own data or another plugin's - events/commands/etc. are called 
-in _parallel_ because regions are ticking in _parallel_ (we CANNOT 
-call them in a synchronous fashion, as this opens up deadlock issues 
-and would handicap performance). There are no easy ways out of this, 
-it depends solely on what data is being accessed. Sometimes a 
-concurrent collection (like ConcurrentHashMap) is enough, and often a 
-concurrent collection used carelessly will only _hide_ threading 
-issues, which then become near impossible to debug.
+另一条重要规则是，区域是并行 tick，而不是并发 tick。它们不共享数据，也不期望共享数据，共享数据会导致数据损坏。
+在一个区域中运行的代码在任何情况下都不能访问或修改另一个区域中的数据。仅仅因为名称中有多线程，并不意味着现在所有东西都是线程安全的。事实上，只有少数东西被做成线程安全以使其成为可能。随着时间的推移，线程上下文检查的数量只会增加，即使这会带来性能损失——没有人会使用或开发一个漏洞百出的服务器平台，而预防和发现这些 bug 的唯一方法，就是让错误访问在错误访问的源头硬性失败。
 
-### Current API additions
+这意味着兼容 Folia 的插件需要利用 RegionScheduler 和 EntityScheduler 之类的 API，以确保其代码在正确的线程上下文中运行。
 
-To properly understand API additions, please read
-[Project overview](https://docs.papermc.io/folia/reference/overview).
+一般来说，可以安全地假设一个区域拥有事件源周围约 8 个区块范围内的区块数据（例如，玩家破坏方块，可能可以访问该方块周围 8 个区块）。但这并不保证——插件应利用即将推出的线程检查 API 来确保行为正确。
 
-- RegionScheduler, AsyncScheduler, GlobalRegionScheduler, and EntityScheduler 
-  acting as a replacement for  the BukkitScheduler.
-  The entity scheduler is retrieved via Entity#getScheduler, and the
-  rest of the schedulers can be retrieved from the Bukkit/Server classes.
-- Bukkit#isOwnedByCurrentRegion to test if the current ticking region
-  owns positions/entities
+线程安全的唯一保证来自这样一个事实：单个区域拥有某些区块中的数据——并且如果该区域正在 tick，那么它就可以完全访问该数据。该数据具体是实体/区块/POI 数据，与任何插件数据完全无关。
 
-### Thread contexts for API
+普通的多线程规则适用于插件存储/访问自己或其他插件的数据——事件/命令等会在并行中调用，因为区域是在并行中 tick 的（我们不能以同步方式调用它们，因为这会带来死锁问题并削弱性能）。没有简单的解决办法，这完全取决于正在访问什么数据。有时并发集合（如 ConcurrentHashMap）就足够了，而经常粗心使用并发集合只会掩盖线程问题，之后这些问题会变得几乎无法调试。
 
-To properly understand API additions, please read
-[Project overview](https://docs.papermc.io/folia/reference/overview).
+当前新增的 API
 
-General rules of thumb:
+要正确理解 API 新增内容，请阅读
+项目概述。
 
-1. Commands for entities/players are called on the region which owns
-the entity/player. Console commands are executed on the global region.
+· RegionScheduler、AsyncScheduler、GlobalRegionScheduler 和 EntityScheduler，作为 BukkitScheduler 的替代品。
+  实体调度器通过 Entity#getScheduler 获取，其余调度器可以从 Bukkit/Server 类中获取。
+· Bukkit#isOwnedByCurrentRegion 用于测试当前 tick 的区域是否拥有某些位置/实体
 
-2. Events involving a single entity (i.e player breaks/places block) are
-called on the region owning entity. Events involving actions on an entity
-(such as entity damage) are invoked on the region owning the target entity.
+API 的线程上下文
 
-3. The async modifier for events is deprecated - all events
-fired from regions or the global region are considered _synchronous_, 
-even though there is no main thread anymore. 
+要正确理解 API 新增内容，请阅读
+项目概述。
 
-### Current broken API
+一般经验规则：
 
-- Most API that interacts with portals / respawning players / some
-  player login API is broken.
-- ALL scoreboard API is considered broken (this is global state that
-  I've not figured out how to properly implement yet)
-- World loading/unloading
-- Entity#teleport. This will NEVER UNDER ANY CIRCUMSTANCE come back, 
-  use teleportAsync
-- Could be more
+1. 实体/玩家的命令会在拥有该实体/玩家的区域上调用。控制台命令在全局区域上执行。
+2. 涉及单个实体的事件（例如玩家破坏/放置方块）会在拥有该实体的区域上调用。涉及对实体执行操作的事件（例如实体受伤）会在拥有目标实体的区域上调用。
+3. 事件的 async 修饰符已弃用——从区域或全局区域触发的所有事件都被视为同步，即使现在不再有主线程。
 
-### Planned API additions
+当前损坏的 API
 
-- Proper asynchronous events. This would allow the result of an event
-  to be completed later, on a different thread context. This is required
-  to implement some things like spawn position select, as asynchronous
-  chunk loads are required when accessing chunk data out-of-region.
-- World loading/unloading
-- More to come here
+· 大多数与传送门/玩家重生/部分玩家登录 API 交互的 API 已损坏。
+· 所有计分板 API 都被视为损坏（这是全局状态，我还没想好如何正确实现）
+· 世界加载/卸载
+· Entity#teleport。这在任何情况下都绝不会恢复，请使用 teleportAsync
+· 可能还有更多
 
-### Planned API changes
+计划新增的 API
 
-- Super aggressive thread checks across the board. This is absolutely
-  required to prevent plugin devs from shipping code that may randomly
-  break random parts of the server in entirely _undiagnosable_ manners.
-- More to come here
+· 真正的异步事件。这将允许事件结果稍后在不同线程上下文中完成。这是实现某些功能所必需的，比如出生点选择，因为在区域外访问区块数据时需要异步区块加载。
+· 世界加载/卸载
+· 后续还有更多
 
-### Maven information
-* Maven Repo (for folia-api):
+计划中的 API 变更
+
+· 全面采用超级激进的线程检查。这对于防止插件开发者发布可能以完全无法诊断的方式随机破坏服务器随机部分的代码是绝对必要的。
+· 后续还有更多
+
+Maven 信息
+
+· Maven 仓库（用于 folia-api）：
+
 ```xml
 <repository>
     <id>papermc</id>
     <url>https://repo.papermc.io/repository/maven-public/</url>
 </repository>
 ```
-* Artifact Information:
+
+· 构件信息：
+
 ```xml
 <dependency>
     <groupId>dev.folia</groupId>
@@ -219,13 +138,11 @@ even though there is no main thread anymore.
     <version>1.20.1-R0.1-SNAPSHOT</version>
     <scope>provided</scope>
 </dependency>
- ```
+```
 
+许可证
 
-## License
-The PATCHES-LICENSE file describes the license for api & server patches,
-found in `./patches` and its subdirectories except when noted otherwise.
+PATCHES-LICENSE 文件描述了 ./patches 及其子目录中找到的 api 与服务器补丁的许可证，除非另有说明。
 
-The fork is based off of PaperMC's fork example found [here](https://github.com/PaperMC/paperweight-examples).
-As such, it contains modifications to it in this project, please see the repository for license information
-of modified files.
+本分支基于 PaperMC 的 fork 示例，见此处。
+因此，本项目包含对其的修改；修改文件的许可证信息请参阅仓库。
