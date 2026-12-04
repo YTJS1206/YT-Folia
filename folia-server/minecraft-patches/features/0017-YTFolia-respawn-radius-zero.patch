@@ -1,0 +1,29 @@
+From 000000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ytsj <ytsj@localhost>
+Date: Thu, 04 Dec 2026 21:55:00 +0800
+Subject: [PATCH] YTFolia: 修复 respawn_radius=0 时 /setworldspawn 坐标被忽略、
+ 强制在初始出生点复活
+
+respawn_radius 设为 0 时，getRandomSpawn 的退化区间分支（amountX < 1.0）会回退到
+世界边界中心（默认世界即 0,0 附近），导致新玩家登录与无床死亡复活路径忽略
+/setworldspawn 新设置的坐标，玩家被强制回到服务器初始世界出生点。
+
+此处移植 Folia 26.3 上游的同一修复：radius 为 0 时直接使用 RespawnData 坐标，
+表面高度仍会在该列 ±5 块范围内自动搜索。
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 6fa227b..8baeb91 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -489,6 +489,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     private static BlockPos getRandomSpawn(ServerLevel world, net.minecraft.util.RandomSource random) {
+         BlockPos spawn = world.getLevelData().getRespawnData().pos();
+         double radius = Math.max(0.0, world.getGameRules().get(GameRules.RESPAWN_RADIUS).doubleValue());
++        // YTFolia start - respawn_radius 为 0 时直接使用 /setworldspawn 坐标，避免退化到世界边界中心（初始出生点）
++        if (radius <= 0.0) {
++            return spawn;
++        }
++        // YTFolia end
+ 
+         double spawnX = (double)spawn.getX() + 0.5;
+         double spawnZ = (double)spawn.getZ() + 0.5;
