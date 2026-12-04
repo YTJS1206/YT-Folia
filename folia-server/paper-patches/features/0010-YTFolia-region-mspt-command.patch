@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: YTFolia <yt@ytsjmc.cn>
+Date: Fri, 4 Dec 2026 14:44:17 +0800
+Subject: [PATCH] YTFolia region mspt command
+
+
+diff --git a/src/main/java/com/destroystokyo/paper/profile/CraftPlayerProfile.java b/src/main/java/com/destroystokyo/paper/profile/CraftPlayerProfile.java
+index 69fa163ae0ecdadc43fccbd52a59a593f4028569..a3ae84e5080ce231adf4fdd5af4968bfa4552f3f 100644
+--- a/src/main/java/com/destroystokyo/paper/profile/CraftPlayerProfile.java
++++ b/src/main/java/com/destroystokyo/paper/profile/CraftPlayerProfile.java
+@@ -55,6 +55,24 @@ public class CraftPlayerProfile implements PlayerProfile, SharedPlayerProfile {
+      */
+     public static String windowTitle = null;
+ 
++    /**
++     * YTFolia - /regionmspt 的动作栏刷新间隔（tick）。
++     * 由 YTFolia.properties 里的 region-mspt-refresh-ticks 控制，默认 10（0.5 秒）。
++     */
++    public static int regionMsptRefreshTicks = 10;
++
++    /**
++     * YTFolia - /regionmspt 要不要顺带把区域边界画出来（金色粒子，效果类似 F3+G 的区块边界）。
++     * 由 YTFolia.properties 里的 region-mspt-show-border 控制，默认 true。
++     */
++    public static boolean regionMsptShowBorder = true;
++
++    /**
++     * YTFolia - 区域边界只画玩家周围多少格以内（区域可能很大，全画会发太多包）。
++     * 由 YTFolia.properties 里的 region-mspt-border-radius 控制，默认 48。
++     */
++    public static int regionMsptBorderRadius = 48;
++
+     /**
+      * YTFolia - 读取服务端根目录的 YTFolia.properties。
+      * 文件不存在时，从 jar 内置资源释放一份带完整中文注释的默认配置。
+@@ -70,11 +88,28 @@ public class CraftPlayerProfile implements PlayerProfile, SharedPlayerProfile {
+             allowNonAsciiNames = Boolean.parseBoolean(properties.getProperty("allow-non-ascii-names", "false").trim());
+             final String title = properties.getProperty("window-title", "ytfolia").trim();
+             windowTitle = ("ytfolia".equalsIgnoreCase(title) || title.isEmpty()) ? null : title;
++            try {
++                regionMsptRefreshTicks = Math.max(1, Integer.parseInt(properties.getProperty("region-mspt-refresh-ticks", "10").trim()));
++            } catch (final NumberFormatException ex) {
++                regionMsptRefreshTicks = 10;
++            }
++            regionMsptShowBorder = Boolean.parseBoolean(properties.getProperty("region-mspt-show-border", "true").trim());
++            try {
++                regionMsptBorderRadius = Math.max(8, Math.min(128, Integer.parseInt(properties.getProperty("region-mspt-border-radius", "48").trim())));
++            } catch (final NumberFormatException ex) {
++                regionMsptBorderRadius = 48;
++            }
+             org.bukkit.Bukkit.getLogger().info("[YTFolia] \u4e2d\u6587\u540d\u652f\u6301 allow-non-ascii-names = " + allowNonAsciiNames);
+             org.bukkit.Bukkit.getLogger().info("[YTFolia] \u7a97\u53e3\u6807\u9898 window-title = " + (windowTitle == null ? "(\u539f\u7248)" : windowTitle));
++            org.bukkit.Bukkit.getLogger().info("[YTFolia] /regionmspt \u5237\u65b0\u95f4\u9694 region-mspt-refresh-ticks = " + regionMsptRefreshTicks);
++            org.bukkit.Bukkit.getLogger().info("[YTFolia] /regionmspt \u533a\u57df\u8fb9\u754c region-mspt-show-border = " + regionMsptShowBorder
++                + "\uff0c\u534a\u5f84 region-mspt-border-radius = " + regionMsptBorderRadius);
+         } catch (final Exception ex) {
+             allowNonAsciiNames = false;
+             windowTitle = null;
++            regionMsptRefreshTicks = 10;
++            regionMsptShowBorder = true;
++            regionMsptBorderRadius = 48;
+             org.bukkit.Bukkit.getLogger().warning("[YTFolia] \u8bfb\u53d6 YTFolia.properties \u5931\u8d25\uff0c\u4e2d\u6587\u540d\u652f\u6301\u5df2\u5173\u95ed\uff1a" + ex);
+         }
+     }
+@@ -165,6 +200,25 @@ public class CraftPlayerProfile implements PlayerProfile, SharedPlayerProfile {
+             "# \u4fee\u6539\u540e\u91cd\u542f\u670d\u52a1\u5668\u751f\u6548\u3002\n",
+             "window-title=ytfolia\n",
+             "\n",
++            "# -------------------------------------------------------------------\n",
++            "# /regionmspt \u7684\u5237\u65b0\u95f4\u9694\uff08tick\uff09\n",
++            "# -------------------------------------------------------------------\n",
++            "# \u8bf4\u660e\uff1a\n",
++            "#   Folia \u6bcf\u4e2a\u533a\u57df\u72ec\u7acb tick\uff0cMSPT \u5404\u4e0d\u76f8\u540c\u3002\n",
++            "#   /regionmspt \u4f1a\u5728\u52a8\u4f5c\u680f\u4e0a\u663e\u793a\u73a9\u5bb6\u6240\u5728\u533a\u57df\u7684\n",
++            "#   MSPT / TPS / \u8d1f\u8f7d / \u533a\u5757\u6570 / \u73a9\u5bb6\u6570 / \u5b9e\u4f53\u6570\u3002\n",
++            "#   \u672c\u9879\u51b3\u5b9a\u591a\u4e45\u5237\u65b0\u4e00\u6b21\uff1a10 = 0.5 \u79d2\uff0c20 = 1 \u79d2\u3002\n",
++            "#\n",
++            "# \u53ef\u9009\u503c\uff1a\u6b63\u6574\u6570\uff0c\u6700\u5c0f 1\uff08\u5373\u6bcf tick \u5237\u65b0\uff0c\u4e0d\u5efa\u8bae\uff09\n",
++            "# \u9ed8\u8ba4\u503c\uff1a10\n",
++            "#\n",
++            "# \u6ce8\u610f\uff1a\n",
++            "#   1. \u53ea\u5728\u6709\u4eba\u7528 /regionmspt \u6253\u5f00\u663e\u793a\u65f6\u624d\u4f1a\u8bfb\u6570\u636e\uff0c\u6ca1\u4eba\u5f00\u5c31\u4e0d\u5360\u6027\u80fd\u3002\n",
++            "#   2. \u6253\u5f00\u72b6\u6001\u53ea\u8bb0\u5728\u5185\u5b58\u91cc\uff0c\u91cd\u542f\u670d\u52a1\u5668\u540e\u9700\u8981\u91cd\u65b0\u5f00\u3002\n",
++            "#\n",
++            "# \u4fee\u6539\u540e\u91cd\u542f\u670d\u52a1\u5668\u751f\u6548\u3002\n",
++            "region-mspt-refresh-ticks=10\n",
++            "\n",
+         };
+         final StringBuilder builder = new StringBuilder();
+         for (final String line : lines) {
+diff --git a/src/main/java/io/papermc/paper/command/PaperCommands.java b/src/main/java/io/papermc/paper/command/PaperCommands.java
+index 6216147f4d4c04ba616375430a91232d5ebe838a..a8b3753b6f059dc6f1e87e0995b5943f2092495b 100644
+--- a/src/main/java/io/papermc/paper/command/PaperCommands.java
++++ b/src/main/java/io/papermc/paper/command/PaperCommands.java
+@@ -25,6 +25,7 @@ public final class PaperCommands {
+         COMMANDS.put("paper", new PaperCommand("paper"));
+         COMMANDS.put("tps", new io.papermc.paper.threadedregions.commands.CommandServerHealth()); // Folia - region threading
+         COMMANDS.put("profiler", new io.papermc.paper.threadedregions.commands.CommandProfiler()); // Folia - region threading - profiler
++        COMMANDS.put("regionmspt", new io.papermc.paper.threadedregions.commands.CommandRegionMspt()); // YTFolia - 显示玩家所在区域的 MSPT
+ 
+         COMMANDS.forEach((s, command) -> {
+             server.server.getCommandMap().register(s, "Paper", command);
+diff --git a/src/main/resources/YTFolia.properties b/src/main/resources/YTFolia.properties
+index 32941df3cf00f11cd4c7e88277ea2703ac2b80aa..c69b6b1a3f455b2e43eeea2731a51398c0cbe123 100644
+--- a/src/main/resources/YTFolia.properties
++++ b/src/main/resources/YTFolia.properties
+@@ -54,3 +54,60 @@ allow-non-ascii-names=false
+ # 修改后重启服务器生效。
+ window-title=ytfolia
+ 
++# -------------------------------------------------------------------
++# /regionmspt 的刷新间隔（tick）
++# -------------------------------------------------------------------
++# 说明：
++#   Folia 是区域化多线程：每个区域（Region）由自己的线程 tick，
++#   各区域的 MSPT 完全不同，所以看全服平均的 /mspt、/tps 意义不大，
++#   想知道自己脚下这块地方卡不卡，要看「所在区域」的数字。
++#
++#   /regionmspt 会在动作栏（准星上方、物品栏正上方那一行）显示玩家所在区域的：
++#     MSPT、TPS、负载(% util)、区域编号与中心坐标、区块数、玩家数、实体数
++#
++#   同时会用粒子在玩家周围「画」出这个区域的边界线（金色），
++#   效果类似 F3+G 看到的区块边界 —— 但画的是「区域」的边界：
++#   走两步就能看清自己现在站在哪个区域的哪一边。脚下自己站的区块另用青色描一圈。
++#
++#   命令用法：
++#     /regionmspt              开关自己的显示
++#     /regionmspt <玩家名>      开关别人的显示（需要权限 ytfolia.command.regionmspt.others）
++#
++#   （命令默认只给 OP 用；想放开给普通玩家，用权限插件给
++#     ytfolia.command.regionmspt 权限即可。）
++#
++# 本项决定动作栏多久刷新一次：
++#   10 = 0.5 秒（默认，推荐）
++#   20 = 1 秒
++#   1  = 每 tick 都刷（没必要，还费性能）
++#
++# 可选值：正整数，最小 1
++# 默认值：10
++#
++# 注意：
++#   1. 只有有人用 /regionmspt 打开显示时才会去读区域数据，没人开就零开销。
++#   2. 「打开状态」只记在内存里，重启服务器后需要重新开一次。
++#
++# 修改后重启服务器生效。
++region-mspt-refresh-ticks=10
++
++# -------------------------------------------------------------------
++# /regionmspt 要不要画区域边界（粒子）
++# -------------------------------------------------------------------
++# true（默认）  = 打开 /regionmspt 时，同时用金色粒子画出区域边界
++# false         = 只显示动作栏文字，不画边界
++#
++# 不想让粒子影响观感/性能就改成 false。
++region-mspt-show-border=true
++
++# -------------------------------------------------------------------
++# 区域边界只画玩家周围多少格以内
++# -------------------------------------------------------------------
++# 区域可能非常大（几十上百个区块），全画出来要发很多粒子包也没必要，
++# 所以只画玩家周围这个半径以内的边界；走两步就会重新画到新的位置。
++#
++# 可选值：8 ~ 128（超出范围会被夹到这个区间）
++# 默认值：48
++# 建议：48（默认）看得比较舒服；嫌密就调小到 32，想看得更远就调大到 64/96。
++region-mspt-border-radius=48
++
