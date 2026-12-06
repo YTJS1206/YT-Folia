@@ -1,0 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: YTFolia <yt@ytsjmc.cn>
+Date: Sat, 6 Dec 2026 13:50:00 +0800
+Subject: [PATCH] YTFolia plugin reload command
+
+diff --git a/src/main/java/io/papermc/paper/command/PaperCommands.java b/src/main/java/io/papermc/paper/command/PaperCommands.java
+index a8b3753..aafe484 100644
+--- a/src/main/java/io/papermc/paper/command/PaperCommands.java
++++ b/src/main/java/io/papermc/paper/command/PaperCommands.java
+@@ -26,6 +26,7 @@ public final class PaperCommands {
+         COMMANDS.put("tps", new io.papermc.paper.threadedregions.commands.CommandServerHealth()); // Folia - region threading
+         COMMANDS.put("profiler", new io.papermc.paper.threadedregions.commands.CommandProfiler()); // Folia - region threading - profiler
+         COMMANDS.put("regionmspt", new io.papermc.paper.threadedregions.commands.CommandRegionMspt()); // YTFolia - 显示玩家所在区域的 MSPT
++        COMMANDS.put("pluginsreload", new io.papermc.paper.threadedregions.commands.CommandPluginReload()); // YTFolia - 热重载插件（不用重启）
+ 
+         COMMANDS.forEach((s, command) -> {
+             server.server.getCommandMap().register(s, "Paper", command);
