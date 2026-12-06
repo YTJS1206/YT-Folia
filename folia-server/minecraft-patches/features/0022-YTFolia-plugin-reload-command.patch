@@ -1,14 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: YTFolia <yt@ytsjmc.cn>
-Date: Sat, 6 Dec 2026 13:50:00 +0800
-Subject: [PATCH] YTFolia plugin reload command
+Date: Sat, 6 Dec 2026 15:00:00 +0800
+Subject: [PATCH] YTFolia plugins reload command
+
 
 diff --git a/io/papermc/paper/threadedregions/commands/CommandPluginReload.java b/io/papermc/paper/threadedregions/commands/CommandPluginReload.java
 new file mode 100644
-index 0000000..d833031
+index 0000000..5f473fb
 --- /dev/null
 +++ b/io/papermc/paper/threadedregions/commands/CommandPluginReload.java
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,353 @@
 +package io.papermc.paper.threadedregions.commands;
 +
 +import net.kyori.adventure.text.Component;
@@ -59,9 +60,9 @@ index 0000000..d833031
 +    private static final String PREFIX = "[插件重载] ";
 +
 +    public CommandPluginReload() {
-+        super("pluginsreload");
-+        this.setUsage("/pluginsreload <插件名|all|list>");
-+        this.setDescription("卸载并重新加载插件（热换 jar / 加新插件，不用重启）");
++        super("plugins");
++        this.setUsage("/plugins reload");
++        this.setDescription("重新加载所有插件（热换 jar / 加新插件，不用重启）");
 +        this.setPermission("ytfolia.pluginsreload");
 +    }
 +
@@ -74,12 +75,10 @@ index 0000000..d833031
 +        }
 +        if (args.length == 0 || args[0].equalsIgnoreCase("help") || args[0].equals("帮助")) {
 +            sender.sendMessage(Component.text(PREFIX + "用法：", NamedTextColor.YELLOW));
-+            sender.sendMessage(Component.text(" /pluginsreload <插件名>  卸载并重新加载插件（换过 jar 也生效，也能加载新插件）", NamedTextColor.GRAY));
-+            sender.sendMessage(Component.text(" /pluginsreload all       重载所有插件", NamedTextColor.GRAY));
-+            sender.sendMessage(Component.text(" /pluginsreload list      列出插件", NamedTextColor.GRAY));
++            sender.sendMessage(Component.text(" /plugins reload   重新加载所有插件（换过 jar 也生效，也能加载新插件）", NamedTextColor.GRAY));
 +            return true;
 +        }
-+        if (args[0].equalsIgnoreCase("list") || args[0].equals("列表")) {
++        if (args[0].equalsIgnoreCase("list") || args[0].equals("列表")) { // 兼容旧用法
 +            final Plugin[] plugins = Bukkit.getPluginManager().getPlugins();
 +            Arrays.sort(plugins, Comparator.comparing(Plugin::getName, String.CASE_INSENSITIVE_ORDER));
 +            final StringBuilder builder = new StringBuilder(PREFIX + "插件列表（" + plugins.length + "）：");

@@ -1,17 +1,34 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: YTFolia <yt@ytsjmc.cn>
-Date: Sat, 6 Dec 2026 13:50:00 +0800
-Subject: [PATCH] YTFolia plugin reload command
+Date: Sat, 6 Dec 2026 15:00:00 +0800
+Subject: [PATCH] YTFolia plugins reload command
 
-diff --git a/src/main/java/io/papermc/paper/command/PaperCommands.java b/src/main/java/io/papermc/paper/command/PaperCommands.java
-index a8b3753..aafe484 100644
---- a/src/main/java/io/papermc/paper/command/PaperCommands.java
-+++ b/src/main/java/io/papermc/paper/command/PaperCommands.java
-@@ -26,6 +26,7 @@ public final class PaperCommands {
-         COMMANDS.put("tps", new io.papermc.paper.threadedregions.commands.CommandServerHealth()); // Folia - region threading
-         COMMANDS.put("profiler", new io.papermc.paper.threadedregions.commands.CommandProfiler()); // Folia - region threading - profiler
-         COMMANDS.put("regionmspt", new io.papermc.paper.threadedregions.commands.CommandRegionMspt()); // YTFolia - 显示玩家所在区域的 MSPT
-+        COMMANDS.put("pluginsreload", new io.papermc.paper.threadedregions.commands.CommandPluginReload()); // YTFolia - 热重载插件（不用重启）
+
+diff --git a/src/main/java/io/papermc/paper/command/PaperPluginsCommand.java b/src/main/java/io/papermc/paper/command/PaperPluginsCommand.java
+index 9c49bb7..49e8679 100644
+--- a/src/main/java/io/papermc/paper/command/PaperPluginsCommand.java
++++ b/src/main/java/io/papermc/paper/command/PaperPluginsCommand.java
+@@ -71,9 +71,23 @@ public class PaperPluginsCommand {
+         return Commands.literal("plugins")
+             .requires(source -> source.getSender().hasPermission("bukkit.command.plugins"))
+             .executes(command::execute)
++            // YTFolia start - /plugins reload 重载所有插件（不用重启服务端）
++            .then(Commands.literal("reload")
++                .requires(source -> source.getSender().isOp()
++                    || source.getSender().hasPermission("ytfolia.pluginsreload"))
++                .executes(command::reload))
++            // YTFolia end
+             .build();
+     }
  
-         COMMANDS.forEach((s, command) -> {
-             server.server.getCommandMap().register(s, "Paper", command);
++    // YTFolia start - /plugins reload 的实现：直接调用内置的插件热重载
++    private int reload(final CommandContext<CommandSourceStack> context) {
++        new io.papermc.paper.threadedregions.commands.CommandPluginReload()
++            .execute(context.getSource().getSender(), "plugins", new String[]{"all"});
++        return Command.SINGLE_SUCCESS;
++    }
++    // YTFolia end
++
+     private static <T> List<Component> formatProviders(final TreeMap<String, PluginProvider<T>> plugins) {
+         final List<Component> components = new ArrayList<>(plugins.size());
+         for (final PluginProvider<T> entry : plugins.values()) {
