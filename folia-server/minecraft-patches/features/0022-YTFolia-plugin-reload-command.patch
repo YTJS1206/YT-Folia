@@ -42,27 +42,27 @@ index 0000000..5f473fb
 +import java.util.jar.JarFile;
 +
 +/**
-+ * YTFolia 内置指令：/pluginsreload —— 不重启服务端，直接卸载并重新加载插件。
++ * YTFolia built-in command: /pluginsreload -- unload and reload plugins without restarting the server.
 + *
-+ * <p>Folia 的 /reload 和 Bukkit.reload() 都是不支持的（会抛 UnsupportedOperationException），
-+ * 所以这里自己实现：停用插件 → 从插件管理器/命令表/事件表里摘掉旧实例 → 从 plugins
-+ * 目录重新读取 jar（换过的 jar 会加载新代码）→ 重新加载并启用。</p>
++ * <p>Folia supports neither /reload nor Bukkit.reload() (they throw UnsupportedOperationException),
++ * so this does it manually: disable the plugin -> drop the old instance from the plugin manager/command map/event handlers -> read the jar from the plugins
++ * directory again (a replaced jar loads new code) -> load and enable it.</p>
 + *
-+ * <p>用法：</p>
++ * <p>Usage:</p>
 + * <ul>
-+ *   <li>/pluginsreload &lt;插件名&gt;  —— 重载已有插件，或加载 plugins 目录里还没加载的新插件</li>
-+ *   <li>/pluginsreload all          —— 重载所有插件</li>
-+ *   <li>/pluginsreload list         —— 列出插件</li>
++ *   <li>/pluginsreload &lt;plugin name&gt;  -- reload an existing plugin, or load a new plugin that is not loaded yet</li>
++ *   <li>/pluginsreload all          -- reload all plugins</li>
++ *   <li>/pluginsreload list         -- list plugins</li>
 + * </ul>
 + */
 +public final class CommandPluginReload extends Command {
 +
-+    private static final String PREFIX = "[插件重载] ";
++    private static final String PREFIX = "[Plugin Reload] ";
 +
 +    public CommandPluginReload() {
 +        super("plugins");
 +        this.setUsage("/plugins reload");
-+        this.setDescription("重新加载所有插件（热换 jar / 加新插件，不用重启）");
++        this.setDescription("Reload all plugins (hot-swap jars / add new plugins, no restart)");
 +        this.setPermission("ytfolia.pluginsreload");
 +    }
 +
@@ -70,18 +70,18 @@ index 0000000..5f473fb
 +    public boolean execute(final CommandSender sender, final String commandLabel, final String[] args) {
 +        if (!(sender.isOp() || !(sender instanceof org.bukkit.entity.Player)
 +            || sender.hasPermission("ytfolia.pluginsreload"))) {
-+            sender.sendMessage(Component.text(PREFIX + "你没有权限使用这个指令", NamedTextColor.RED));
++            sender.sendMessage(Component.text(PREFIX + "You do not have permission to use this command", NamedTextColor.RED));
 +            return true;
 +        }
-+        if (args.length == 0 || args[0].equalsIgnoreCase("help") || args[0].equals("帮助")) {
-+            sender.sendMessage(Component.text(PREFIX + "用法：", NamedTextColor.YELLOW));
-+            sender.sendMessage(Component.text(" /plugins reload   重新加载所有插件（换过 jar 也生效，也能加载新插件）", NamedTextColor.GRAY));
++        if (args.length == 0 || args[0].equalsIgnoreCase("help") || args[0].equals("help")) {
++            sender.sendMessage(Component.text(PREFIX + "Usage:", NamedTextColor.YELLOW));
++            sender.sendMessage(Component.text(" /plugins reload   reload all plugins (a replaced jar takes effect too, new plugins load as well)", NamedTextColor.GRAY));
 +            return true;
 +        }
-+        if (args[0].equalsIgnoreCase("list") || args[0].equals("列表")) { // 兼容旧用法
++        if (args[0].equalsIgnoreCase("list") || args[0].equals("list")) { // legacy alias
 +            final Plugin[] plugins = Bukkit.getPluginManager().getPlugins();
 +            Arrays.sort(plugins, Comparator.comparing(Plugin::getName, String.CASE_INSENSITIVE_ORDER));
-+            final StringBuilder builder = new StringBuilder(PREFIX + "插件列表（" + plugins.length + "）：");
++            final StringBuilder builder = new StringBuilder(PREFIX + "Plugin list (" + plugins.length + "): ");
 +            for (final Plugin plugin : plugins) {
 +                builder.append(' ').append(plugin.isEnabled() ? "§a" : "§c").append(plugin.getName());
 +            }
@@ -89,24 +89,24 @@ index 0000000..5f473fb
 +            return true;
 +        }
 +        final String target = args[0];
-+        // 插件管理操作统一放到全局区域线程执行，避免在玩家区域线程里动插件管理器
++        // run plugin management on the global region thread, so the plugin manager is never touched from a player region thread
 +        this.runGlobal(() -> {
 +            try {
-+                if (target.equalsIgnoreCase("all") || target.equals("全部")) {
++                if (target.equalsIgnoreCase("all") || target.equals("all")) {
 +                    this.reloadAll(sender);
 +                } else {
 +                    this.reloadSingle(sender, target);
 +                }
 +            } catch (final Throwable ex) {
-+                sender.sendMessage(Component.text(PREFIX + "重载出错：" + ex, NamedTextColor.RED));
-+                Bukkit.getLogger().warning("[插件重载] 出错：" + ex);
++                sender.sendMessage(Component.text(PREFIX + "Reload error: " + ex, NamedTextColor.RED));
++                Bukkit.getLogger().warning("[Plugin Reload] Error: " + ex);
 +                ex.printStackTrace();
 +            }
 +        });
 +        return true;
 +    }
 +
-+    /** 用任意已加载插件拿全局区域调度器，把任务放到全局线程执行。 */
++    /** Use any loaded plugin to obtain the global region scheduler and run the task on the global thread. */
 +    private void runGlobal(final Runnable task) {
 +        final Plugin[] plugins = Bukkit.getPluginManager().getPlugins();
 +        if (plugins.length == 0) {
@@ -123,20 +123,20 @@ index 0000000..5f473fb
 +                targets.add(plugin);
 +            }
 +        }
-+        sender.sendMessage(Component.text(PREFIX + "开始重载 " + targets.size() + " 个插件...", NamedTextColor.GRAY));
++        sender.sendMessage(Component.text(PREFIX + "Reloading " + targets.size() + " plugins...", NamedTextColor.GRAY));
 +        int ok = 0;
 +        int fail = 0;
 +        for (final Plugin plugin : targets) {
 +            try {
 +                this.reload(plugin);
 +                ok++;
-+                Bukkit.getLogger().info("[插件重载] 已重载插件 " + plugin.getName());
++                Bukkit.getLogger().info("[Plugin Reload] Reloaded plugin " + plugin.getName());
 +            } catch (final Throwable ex) {
 +                fail++;
-+                Bukkit.getLogger().warning("[插件重载] 重载插件 " + plugin.getName() + " 失败：" + ex);
++                Bukkit.getLogger().warning("[Plugin Reload] Failed to reload plugin " + plugin.getName() + ": " + ex);
 +            }
 +        }
-+        sender.sendMessage(Component.text(PREFIX + "完成：成功 " + ok + " 个，失败 " + fail + " 个", NamedTextColor.GREEN));
++        sender.sendMessage(Component.text(PREFIX + "Done: " + ok + " succeeded, " + fail + " failed", NamedTextColor.GREEN));
 +    }
 +
 +    private void reloadSingle(final CommandSender sender, final String name) {
@@ -144,43 +144,43 @@ index 0000000..5f473fb
 +        if (plugin == null) {
 +            final File jar = this.findNewPluginJar(name);
 +            if (jar == null) {
-+                sender.sendMessage(Component.text(PREFIX + "找不到插件：" + name + "（plugins 目录里也没有对应 jar）", NamedTextColor.RED));
++                sender.sendMessage(Component.text(PREFIX + "Plugin not found: " + name + " (no matching jar in the plugins directory)", NamedTextColor.RED));
 +                return;
 +            }
 +            try {
 +                final Plugin fresh = Bukkit.getPluginManager().loadPlugin(jar);
 +                if (fresh == null) {
-+                    sender.sendMessage(Component.text(PREFIX + "加载失败：loadPlugin 返回 null", NamedTextColor.RED));
++                    sender.sendMessage(Component.text(PREFIX + "Load failed: loadPlugin returned null", NamedTextColor.RED));
 +                    return;
 +                }
 +                Bukkit.getPluginManager().enablePlugin(fresh);
-+                sender.sendMessage(Component.text(PREFIX + "已加载新插件 " + fresh.getName() + " (" + jar.getName() + ")", NamedTextColor.GREEN));
-+                Bukkit.getLogger().info("[插件重载] 已加载新插件 " + fresh.getName() + " -> " + jar.getAbsolutePath());
++                sender.sendMessage(Component.text(PREFIX + "Loaded new plugin " + fresh.getName() + " (" + jar.getName() + ")", NamedTextColor.GREEN));
++                Bukkit.getLogger().info("[Plugin Reload] Loaded new plugin " + fresh.getName() + " -> " + jar.getAbsolutePath());
 +            } catch (final Throwable ex) {
-+                sender.sendMessage(Component.text(PREFIX + "加载新插件失败：" + ex, NamedTextColor.RED));
-+                Bukkit.getLogger().warning("[插件重载] 加载新插件 " + jar.getName() + " 失败：" + ex);
++                sender.sendMessage(Component.text(PREFIX + "Failed to load new plugin: " + ex, NamedTextColor.RED));
++                Bukkit.getLogger().warning("[Plugin Reload] Failed to load new plugin " + jar.getName() + ": " + ex);
 +                ex.printStackTrace();
 +            }
 +            return;
 +        }
-+        sender.sendMessage(Component.text(PREFIX + "正在重载 " + plugin.getName() + " ...", NamedTextColor.GRAY));
++        sender.sendMessage(Component.text(PREFIX + "Reloading " + plugin.getName() + " ...", NamedTextColor.GRAY));
 +        try {
 +            final File jar = this.reload(plugin);
-+            sender.sendMessage(Component.text(PREFIX + "已重载插件 " + plugin.getName() + " (" + jar.getName() + ")", NamedTextColor.GREEN));
-+            Bukkit.getLogger().info("[插件重载] 已重载插件 " + plugin.getName() + " -> " + jar.getAbsolutePath());
++            sender.sendMessage(Component.text(PREFIX + "Reloaded plugin " + plugin.getName() + " (" + jar.getName() + ")", NamedTextColor.GREEN));
++            Bukkit.getLogger().info("[Plugin Reload] Reloaded plugin " + plugin.getName() + " -> " + jar.getAbsolutePath());
 +        } catch (final Throwable ex) {
-+            sender.sendMessage(Component.text(PREFIX + "重载 " + plugin.getName() + " 失败：" + ex, NamedTextColor.RED));
-+            Bukkit.getLogger().warning("[插件重载] 重载插件 " + plugin.getName() + " 失败：" + ex);
++            sender.sendMessage(Component.text(PREFIX + "Failed to reload " + plugin.getName() + ": " + ex, NamedTextColor.RED));
++            Bukkit.getLogger().warning("[Plugin Reload] Failed to reload plugin " + plugin.getName() + ": " + ex);
 +            ex.printStackTrace();
 +        }
 +    }
 +
-+    /** 真正的卸载/重新加载。返回加载用的 jar 文件。 */
++    /** The actual unload/reload. Returns the jar file used for loading. */
 +    private File reload(final Plugin target) throws Exception {
 +        final PluginManager pluginManager = Bukkit.getPluginManager();
 +        final File jar = this.resolveJar(target);
 +        if (jar == null || !jar.isFile()) {
-+            throw new IllegalStateException("找不到插件 jar 文件：" + target.getName());
++            throw new IllegalStateException("Plugin jar file not found: " + target.getName());
 +        }
 +        if (target.isEnabled()) {
 +            pluginManager.disablePlugin(target);
@@ -192,7 +192,7 @@ index 0000000..5f473fb
 +        try {
 +            fresh = pluginManager.loadPlugin(jar);
 +            if (fresh == null) {
-+                throw new IllegalStateException("loadPlugin 返回 null");
++                throw new IllegalStateException("loadPlugin returned null");
 +            }
 +            pluginManager.enablePlugin(fresh);
 +            return jar;
@@ -202,19 +202,19 @@ index 0000000..5f473fb
 +                    pluginManager.disablePlugin(fresh);
 +                }
 +                pluginManager.enablePlugin(target);
-+                Bukkit.getLogger().warning("[插件重载] 重载失败，已尝试恢复旧插件 " + target.getName());
++                Bukkit.getLogger().warning("[Plugin Reload] Reload failed, attempted to restore the old plugin " + target.getName());
 +            } catch (final Throwable restoreEx) {
-+                Bukkit.getLogger().warning("[插件重载] 恢复旧插件 " + target.getName() + " 也失败：" + restoreEx);
++                Bukkit.getLogger().warning("[Plugin Reload] Restoring the old plugin " + target.getName() + " also failed: " + restoreEx);
 +            }
 +            throw ex;
 +        }
 +    }
 +
-+    /** 把旧插件从插件管理器的注册表里摘掉，否则 loadPlugin 会认为它已经加载。 */
++    /** Remove the old plugin from the plugin manager registry, otherwise loadPlugin thinks it is already loaded. */
 +    private void unregister(final PluginManager pluginManager, final Plugin target) throws Exception {
 +        final Object holder = this.findInstanceManager(pluginManager);
 +        if (holder == null) {
-+            throw new IllegalStateException("找不到 Paper 的插件实例注册表");
++            throw new IllegalStateException("Could not find Paper's plugin instance registry");
 +        }
 +        this.removeFromFields(holder, target);
 +    }
@@ -269,7 +269,7 @@ index 0000000..5f473fb
 +                        map.entrySet().removeIf(entry -> entry.getValue() == target);
 +                    }
 +                } catch (final Throwable ignored) {
-+                    // 访问不了的字段跳过
++                    // skip fields that cannot be accessed
 +                }
 +            }
 +            type = type.getSuperclass();
@@ -290,11 +290,11 @@ index 0000000..5f473fb
 +                known.remove(name);
 +            }
 +        } catch (final Throwable ex) {
-+            Bukkit.getLogger().warning("[插件重载] 清理旧命令失败：" + ex);
++            Bukkit.getLogger().warning("[Plugin Reload] Failed to clean up old commands: " + ex);
 +        }
 +    }
 +
-+    /** 优先用 plugins 目录里当前的 jar（玩家换过 jar 后要加载新文件）。 */
++    /** Prefer the current jar in the plugins directory (a replaced jar must load the new file). */
 +    private File resolveJar(final Plugin plugin) {
 +        final File folder = Bukkit.getPluginsFolder();
 +        final File[] jars = folder.listFiles(
@@ -358,7 +358,7 @@ index 0000000..5f473fb
 +                }
 +            }
 +        } catch (final Throwable ignored) {
-+            // 不是插件 jar
++            // not a plugin jar
 +        }
 +        return null;
 +    }

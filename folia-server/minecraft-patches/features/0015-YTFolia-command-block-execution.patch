@@ -13,7 +13,7 @@ index 664422d93449a11b545832558326dfbe8f2cefd7..2e2aa6703131872d829223e9a1539167
  
      public boolean performCommand(final ServerLevel level) {
 -        if (true) return false; // Folia - region threading
-+        // YTFolia - 命令方块解锁：去掉 Folia 的硬禁用，恢复原版执行流程（调用方都在本区域线程上）
++        // YTFolia - command block unlock: remove Folia's hard disable and restore the vanilla execution flow (all callers run on this region thread)
          if (level.getGameTime() == this.lastExecution) {
              return false;
          }

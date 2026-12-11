@@ -12,7 +12,7 @@ index 9c49bb7..49e8679 100644
          return Commands.literal("plugins")
              .requires(source -> source.getSender().hasPermission("bukkit.command.plugins"))
              .executes(command::execute)
-+            // YTFolia start - /plugins reload 重载所有插件（不用重启服务端）
++            // YTFolia start - /plugins reload reloads all plugins (no server restart needed)
 +            .then(Commands.literal("reload")
 +                .requires(source -> source.getSender().isOp()
 +                    || source.getSender().hasPermission("ytfolia.pluginsreload"))
@@ -21,7 +21,7 @@ index 9c49bb7..49e8679 100644
              .build();
      }
  
-+    // YTFolia start - /plugins reload 的实现：直接调用内置的插件热重载
++    // YTFolia start - /plugins reload implementation: calls the built-in plugin hot reload directly
 +    private int reload(final CommandContext<CommandSourceStack> context) {
 +        new io.papermc.paper.threadedregions.commands.CommandPluginReload()
 +            .execute(context.getSource().getSender(), "plugins", new String[]{"all"});

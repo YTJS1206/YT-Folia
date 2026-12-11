@@ -19,44 +19,44 @@ index 0000000000000000000000000000000000000000..647d94a62f8b83c694b07748c5244c37
 +import java.util.Set;
 +
 +/**
-+ * YTFolia - 控制台执行「需要世界上下文」的原版指令时，把整条指令排到区域线程上执行。
++ * YTFolia - when the console runs a vanilla command that needs world context, queue the whole command onto a region thread.
 + *
-+ * <p>背景：Folia 里控制台指令跑在全局 tick 线程，而 Level#getCurrentWorldData() 在那个线程是 null，
-+ * 于是 /clone、/data、/item、/loot、/tag 这类碰方块/实体的指令会直接 NPE 崩（上游干脆把注册注释掉了）。
++ * <p>Background: on Folia console commands run on the global tick thread, where Level#getCurrentWorldData() is null,
++ * so block/entity commands such as /clone, /data, /item, /loot and /tag hit an NPE and crash outright (upstream simply commented out their registration).
 + *
-+ * <p>处理方式：玩家在游戏内执行指令时本来就在自己所在区域的线程上，天然没问题；
-+ * 这里只处理控制台（全局线程）的情况——把整条指令重新排到「指令源坐标」所在区域线程执行：
-+ * 控制台的指令源坐标就是世界出生点，所以控制台能正常操作出生点附近（一个区域，默认 256×256 格）的方块和实体，
-+ * 更远的位置受 Folia 的区域隔离限制，会得到正常的错误提示而不是崩溃。
++ * <p>Approach: in-game players already run commands on the thread of their own region, so that case is fine by nature;
++ * only the console (global thread) case is handled here - the whole command is re-queued onto the region thread of the command source position:
++ * the console command source position is the world spawn, so the console can operate blocks and entities near spawn (one region, 256x256 blocks by default),
++ * and farther positions are limited by Folia's region isolation, where they get a normal error message instead of a crash.
 + *
-+ * <p>全局状态类指令（scoreboard/team/bossbar/teammsg/datapack/reload/tick/debug/perf 等）不放进来，
-+ * 它们不碰区块和实体，继续在全局线程执行即可。
++ * <p>Global-state commands (scoreboard/team/bossbar/teammsg/datapack/reload/tick/debug/perf and alike) are not included;
++ * they do not touch chunks or entities and can keep running on the global thread.
 + */
 +public final class YTFoliaCommandDispatch {
 +
-+    /** 需要世界上下文（区块/实体）的指令根节点名。 */
++    /** Root names of commands that need world context (chunks/entities). */
 +    private static final Set<String> REGION_COMMANDS = Set.of(
-+            "clone",         // 复制方块区域
-+            "data",          // 方块/实体 NBT
-+            "item",          // 方块容器/实体物品栏
-+            "loot",          // 战利品表（生成实体/写入容器）
-+            "tag",           // 实体标签
-+            "spectate",      // 旁观（要碰玩家实体状态）
-+            "spreadplayers", // 分散传送实体
-+            "trigger",       // 触发器（计分板 + 玩家）
-+            "function",      // 执行数据包函数（函数里的指令要区域上下文）
-+            "schedule",      // 定时执行函数
-+            "return",        // 函数返回值（跟随函数上下文）
-+            "test",          // 游戏测试框架（要在世界里搭结构）
-+            "dialog",        // 向玩家推送对话框（碰玩家）
-+            "waypoint"       // 路径点（关卡级数据）
++            "clone",         // copy a block area
++            "data",          // block/entity NBT
++            "item",          // block container/entity inventory
++            "loot",          // loot tables (spawn entities/write into containers)
++            "tag",           // entity tags
++            "spectate",      // spectate (touches player entity state)
++            "spreadplayers", // spread entities apart
++            "trigger",       // trigger (scoreboard + player)
++            "function",      // run datapack functions (the commands inside need region context)
++            "schedule",      // scheduled function execution
++            "return",        // function return value (follows the function context)
++            "test",          // game test framework (builds structures in the world)
++            "dialog",        // push a dialog to a player (touches players)
++            "waypoint"       // waypoints (level-level data)
 +    );
 +
 +    private YTFoliaCommandDispatch() {
 +    }
 +
 +    /**
-+     * 取指令根节点名（去掉 /、命名空间前缀）。
++     * Get the command root name (strip the leading / and any namespace prefix).
 +     */
 +    public static String rootName(final String commandLine) {
 +        String cmd = commandLine;
@@ -79,17 +79,17 @@ index 0000000000000000000000000000000000000000..647d94a62f8b83c694b07748c5244c37
 +        return root;
 +    }
 +
-+    /** 这条指令是不是需要世界上下文（控制台上要排到区域线程）。 */
++    /** Whether this command needs world context (must be queued onto a region thread from the console). */
 +    public static boolean requiresRegion(final String commandLine) {
 +        return REGION_COMMANDS.contains(rootName(commandLine));
 +    }
 +
 +    /**
-+     * 把整条指令排到指令源所在坐标的区域线程执行。
++     * Queue the whole command onto the region thread that owns the command source position.
 +     *
-+     * @param commands    命令管理器（用来重新执行指令）
-+     * @param source      指令源（控制台）
-+     * @param commandLine 原始指令文本（不带 /）
++     * @param commands    the command manager (used to re-execute the command)
++     * @param source      the command source (console)
++     * @param commandLine the raw command text (without the leading /)
 +     */
 +    public static void dispatchToRegion(final net.minecraft.commands.Commands commands,
 +                                        final CommandSourceStack source,
@@ -112,22 +112,22 @@ index 8db0bf6c5500fab0b278a9afdf8c2c161097a5d3..fb434d9bf9c21466d16a6e558f0aa608
          AttributeCommand.register(this.dispatcher, context);
          ExecuteCommand.register(this.dispatcher, context);
 -        //BossBarCommands.register(this.dispatcher, context); // Folia - region threading - TODO
-+        BossBarCommands.register(this.dispatcher, context); // YTFolia - 恢复被 Folia 禁用的指令
++        BossBarCommands.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
          ClearInventoryCommands.register(this.dispatcher, context);
 -        //CloneCommands.register(this.dispatcher, context); // Folia - region threading - TODO
 -        //ComputeCommand.register(this.dispatcher, context); // Folia - region threading - TODO
-+        CloneCommands.register(this.dispatcher, context); // YTFolia - 恢复被 Folia 禁用的指令
-+        ComputeCommand.register(this.dispatcher, context); // YTFolia - 恢复被 Folia 禁用的指令
++        CloneCommands.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
++        ComputeCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
          DamageCommand.register(this.dispatcher, context);
 -        //DataCommands.register(this.dispatcher, context); // Folia - region threading - TODO
 -        //DataPackCommand.register(this.dispatcher, context); // Folia - region threading - TODO
 -        //DebugCommand.register(this.dispatcher); // Folia - region threading - TODO
-+        DataCommands.register(this.dispatcher, context); // YTFolia - 恢复被 Folia 禁用的指令
-+        DataPackCommand.register(this.dispatcher, context); // YTFolia - 恢复被 Folia 禁用的指令
-+        DebugCommand.register(this.dispatcher); // YTFolia - 恢复被 Folia 禁用的指令
++        DataCommands.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
++        DataPackCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
++        DebugCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
          DefaultGameModeCommands.register(this.dispatcher);
 -        //DialogCommand.register(this.dispatcher, context); // Folia - region threading - TODO
-+        DialogCommand.register(this.dispatcher, context); // YTFolia - 恢复被 Folia 禁用的指令
++        DialogCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
          DifficultyCommand.register(this.dispatcher);
          EffectCommands.register(this.dispatcher, context);
          EmoteCommands.register(this.dispatcher);
@@ -136,19 +136,19 @@ index 8db0bf6c5500fab0b278a9afdf8c2c161097a5d3..fb434d9bf9c21466d16a6e558f0aa608
          FillBiomeCommand.register(this.dispatcher, context);
          ForceLoadCommand.register(this.dispatcher);
 -        //FunctionCommand.register(this.dispatcher); // Folia - region threading - TODO
-+        FunctionCommand.register(this.dispatcher); // YTFolia - 恢复被 Folia 禁用的指令
++        FunctionCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
          GameModeCommand.register(this.dispatcher);
          GameRuleCommand.register(this.dispatcher, context);
          GiveCommand.register(this.dispatcher, context);
          HelpCommand.register(this.dispatcher);
 -        //ItemCommands.register(this.dispatcher, context); // Folia - region threading - TODO later
-+        ItemCommands.register(this.dispatcher, context); // YTFolia - 恢复被 Folia 禁用的指令
++        ItemCommands.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
          KickCommand.register(this.dispatcher);
          KillCommand.register(this.dispatcher);
          ListPlayersCommand.register(this.dispatcher);
          LocateCommand.register(this.dispatcher, context);
 -        //LootCommand.register(this.dispatcher, context); // Folia - region threading - TODO later
-+        LootCommand.register(this.dispatcher, context); // YTFolia - 恢复被 Folia 禁用的指令
++        LootCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
          MsgCommand.register(this.dispatcher);
          SwingCommand.register(this.dispatcher);
          ParticleCommand.register(this.dispatcher, context);
@@ -157,18 +157,18 @@ index 8db0bf6c5500fab0b278a9afdf8c2c161097a5d3..fb434d9bf9c21466d16a6e558f0aa608
          PostEffectCommand.register(this.dispatcher);
          RandomCommand.register(this.dispatcher);
 -        //ReloadCommand.register(this.dispatcher); // Folia - region threading
-+        ReloadCommand.register(this.dispatcher); // YTFolia - 恢复被 Folia 禁用的指令
++        ReloadCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
          RecipeCommand.register(this.dispatcher);
          FetchProfileCommand.register(this.dispatcher);
 -        //ReturnCommand.register(this.dispatcher); // Folia - region threading
-+        ReturnCommand.register(this.dispatcher); // YTFolia - 恢复被 Folia 禁用的指令
++        ReturnCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
          RideCommand.register(this.dispatcher);
          RotateCommand.register(this.dispatcher);
          SayCommand.register(this.dispatcher);
 -        //ScheduleCommand.register(this.dispatcher); // Folia - region threading
 -        //ScoreboardCommand.register(this.dispatcher, context); // Folia - region threading
-+        ScheduleCommand.register(this.dispatcher); // YTFolia - 恢复被 Folia 禁用的指令
-+        ScoreboardCommand.register(this.dispatcher, context); // YTFolia - 恢复被 Folia 禁用的指令
++        ScheduleCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
++        ScoreboardCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
          SeedCommand.register(this.dispatcher, commandSelection != Commands.CommandSelection.INTEGRATED);
          VersionCommand.register(this.dispatcher, commandSelection != Commands.CommandSelection.INTEGRATED);
          SetBlockCommand.register(this.dispatcher, context);
@@ -176,29 +176,29 @@ index 8db0bf6c5500fab0b278a9afdf8c2c161097a5d3..fb434d9bf9c21466d16a6e558f0aa608
          SetWorldSpawnCommand.register(this.dispatcher);
 -        //SpectateCommand.register(this.dispatcher); // Folia - region threading - TODO later
 -        //SpreadPlayersCommand.register(this.dispatcher); // Folia - region threading - TODO later
-+        SpectateCommand.register(this.dispatcher); // YTFolia - 恢复被 Folia 禁用的指令
-+        SpreadPlayersCommand.register(this.dispatcher); // YTFolia - 恢复被 Folia 禁用的指令
++        SpectateCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
++        SpreadPlayersCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
          StopSoundCommand.register(this.dispatcher);
          StopwatchCommand.register(this.dispatcher);
          SummonCommand.register(this.dispatcher, context);
 -        //TagCommand.register(this.dispatcher); // Folia - region threading - TODO later
 -        //TeamCommand.register(this.dispatcher, context); // Folia - region threading - TODO later
 -        //TeamMsgCommand.register(this.dispatcher); // Folia - region threading - TODO later
-+        TagCommand.register(this.dispatcher); // YTFolia - 恢复被 Folia 禁用的指令
-+        TeamCommand.register(this.dispatcher, context); // YTFolia - 恢复被 Folia 禁用的指令
-+        TeamMsgCommand.register(this.dispatcher); // YTFolia - 恢复被 Folia 禁用的指令
++        TagCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
++        TeamCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
++        TeamMsgCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
          TeleportCommand.register(this.dispatcher);
          TellRawCommand.register(this.dispatcher, context);
 -        //TestCommand.register(this.dispatcher, context); // Folia - region threading
 -        //TickCommand.register(this.dispatcher); // Folia - region threading - TODO later
-+        TestCommand.register(this.dispatcher, context); // YTFolia - 恢复被 Folia 禁用的指令
-+        TickCommand.register(this.dispatcher); // YTFolia - 恢复被 Folia 禁用的指令
++        TestCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
++        TickCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
          TimeCommand.register(this.dispatcher, context);
          TitleCommand.register(this.dispatcher, context);
 -        //TriggerCommand.register(this.dispatcher); // Folia - region threading - TODO later
 -        //WaypointCommand.register(this.dispatcher, context); // Folia - region threading - TODO later
-+        TriggerCommand.register(this.dispatcher); // YTFolia - 恢复被 Folia 禁用的指令
-+        WaypointCommand.register(this.dispatcher, context); // YTFolia - 恢复被 Folia 禁用的指令
++        TriggerCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
++        WaypointCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
          WeatherCommand.register(this.dispatcher);
          WorldBorderCommand.register(this.dispatcher);
          if (JvmProfiler.INSTANCE.isAvailable()) {
@@ -208,8 +208,8 @@ index 8db0bf6c5500fab0b278a9afdf8c2c161097a5d3..fb434d9bf9c21466d16a6e558f0aa608
              PardonIpCommand.register(this.dispatcher);
 -            //PerfCommand.register(this.dispatcher); // Folia - region threading - TODO later
 -            //SaveAllCommand.register(this.dispatcher); // Folia - region threading - TODO later
-+            PerfCommand.register(this.dispatcher); // YTFolia - 恢复被 Folia 禁用的指令
-+            SaveAllCommand.register(this.dispatcher); // YTFolia - 区域线程安全版 save-all（按区域调度保存）
++            PerfCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
++            SaveAllCommand.register(this.dispatcher); // YTFolia - region thread-safe save-all (scheduled per region)
              SaveOffCommand.register(this.dispatcher);
              SaveOnCommand.register(this.dispatcher);
              SetPlayerIdleTimeoutCommand.register(this.dispatcher);
@@ -217,7 +217,7 @@ index 8db0bf6c5500fab0b278a9afdf8c2c161097a5d3..fb434d9bf9c21466d16a6e558f0aa608
      public void performCommand(final ParseResults<CommandSourceStack> command, final String commandString, final boolean throwCommandError) {
          org.spigotmc.AsyncCatcher.catchOp("Cannot perform command async");
          // Paper end
-+        // YTFolia start - 控制台上执行需要世界上下文的指令时，排到指令源坐标所在区域线程（避免全局线程 getCurrentWorldData() 为 null 导致 NPE）
++        // YTFolia start - queue console commands that need world context onto the region thread of the command source position (avoids an NPE from getCurrentWorldData() being null on the global thread)
 +        if (io.papermc.paper.threadedregions.RegionizedServer.isGlobalTickThread()
 +                && io.papermc.paper.threadedregions.YTFoliaCommandDispatch.requiresRegion(commandString)) {
 +            final CommandSourceStack regionSource = command.getContext().getSource();
@@ -237,8 +237,8 @@ index f1b703eb2dfdbd0a192a2e68ff479f9799e7f075..3569776b7ee5ccb71c43fbdb24790b5f
          throw new UnsupportedOperationException(); // Folia - region threading
      }
 +    /**
-+     * YTFolia - Folia 不支持原版 tick 时间分析器，这里提供一个小方法把「已开始」的状态清掉，
-+     * 让 /debug start 可以反复开关（否则 stop 之后标记会一直留在 true 上）。
++     * YTFolia - Folia does not support the vanilla tick time profiler, so this small method clears the "started" state,
++     * letting /debug start be toggled repeatedly (otherwise the flag stays true forever after stop).
 +     */
 +    public void ytFolia$resetTimeProfiler() {
 +        this.debugCommandProfilerDelayStart = false;
@@ -256,11 +256,11 @@ index 812659bc14a356bde510d245557f94746bc576cc..5aa84eec8cc2a4df1eac98834c15e173
          if (server.isTimeProfilerRunning()) {
              throw ERROR_ALREADY_RUNNING.create();
 +        } else {
-+            // YTFolia - Folia 移除了原版 tick 时间分析器的实现（stopTimeProfiler 直接抛异常），
-+            // 这里只做标记 + 提示，避免 /debug stop 时崩出「An unexpected error occurred」。
++            // YTFolia - Folia removed the vanilla tick time profiler implementation (stopTimeProfiler throws directly),
++            // so only set the flag and send a message here, avoiding "An unexpected error occurred" on /debug stop.
 +            server.startTimeProfiler();
 +            source.sendSuccess(
-+                () -> Component.literal("YTFolia：Folia 不提供原版 /debug 时间分析，请用 /profiler <世界> <x> <z> <秒> 或 /perf"),
++                () -> Component.literal("YTFolia: Folia does not provide the vanilla /debug time profiler, use /profiler <world> <x> <z> <seconds> or /perf"),
 +                true
 +            );
 +            return 0;
@@ -276,10 +276,10 @@ index 812659bc14a356bde510d245557f94746bc576cc..5aa84eec8cc2a4df1eac98834c15e173
          if (!server.isTimeProfilerRunning()) {
              throw ERROR_NOT_RUNNING.create();
 +        } else {
-+            // YTFolia - 原版这里调 stopTimeProfiler() 生成分析结果，Folia 里该方法已无实现，直接清标记并提示。
++            // YTFolia - vanilla calls stopTimeProfiler() here to produce the results; on Folia that method has no implementation, so just clear the flag and send a message.
 +            server.ytFolia$resetTimeProfiler();
 +            source.sendSuccess(
-+                () -> Component.literal("YTFolia：已停止。Folia 不提供原版 /debug 时间分析结果，请用 /profiler 或 /perf"),
++                () -> Component.literal("YTFolia: stopped. Folia does not provide vanilla /debug profiler results, use /profiler or /perf"),
 +                true
 +            );
 +            return 0;
@@ -307,13 +307,13 @@ index 80fef4277b9e986c17a4cb895e130726bdb63229..9bcebb4d8187a43abba191cdfd214eb4
              Collection<String> newSelectedPacks = discoverNewPacks(packRepository, worldData, currentPacks);
              source.sendSuccess(() -> Component.translatable("commands.reload.success"), true);
 -            reloadPacks(newSelectedPacks, source);
-+            // YTFolia start - Folia 移除了资源重载所需的线程调度（MinecraftServer.execute 直接抛 UnsupportedOperationException），
-+            // 这里接住异常并给中文提示，避免控制台刷「An unexpected error occurred」。
++            // YTFolia start - Folia removed the thread scheduling needed for resource reload (MinecraftServer.execute throws UnsupportedOperationException),
++            // so catch the exception and send a message here, avoiding "An unexpected error occurred" spam in the console.
 +            try {
 +                reloadPacks(newSelectedPacks, source);
 +            } catch (final UnsupportedOperationException ex) {
 +                source.sendFailure(Component.literal(
-+                    "YTFolia：Folia 不支持 /reload（数据包/配方重载），请重启服务端；只想重载插件请用 /bukkit:reload"
++                    "YTFolia: Folia does not support /reload (datapack/recipe reload), please restart the server; to reload only plugins use /bukkit:reload"
 +                ));
 +            }
 +            // YTFolia end

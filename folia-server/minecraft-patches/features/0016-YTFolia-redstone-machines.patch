@@ -19,15 +19,15 @@ index 0000000000000000000000000000000000000000..2c2da2c6e2d4b6c672e7f63dd6595cb4
 +import net.minecraft.world.level.Level;
 +
 +/**
-+ * YT：把「跨区域」的方块更新转发到目标方块所在的区域线程，而不是像原版 Folia 那样直接丢掉。
++ * YT: forward "cross-region" block updates to the region thread that owns the target block instead of dropping them like upstream Folia does.
 + *
-+ * <p>Folia 的 0004 补丁为了防止线程检查失败，把所有落在别的区域里的方块更新都静默跳过了。
-+ * 后果是红石线、活塞、地毯失去支撑掉落这类逻辑只要跨过区域边界就不动作。
++ * <p>To keep thread checks from failing, Folia patch 0004 silently skips every block update that lands in another region.
++ * The consequence is that logic such as redstone wire, pistons and carpets dropping when they lose support stops working as soon as it crosses a region border.
 + *
-+ * <p>这里改成：不在本区域但区块已加载的，排一个任务到目标区域去执行，效果等于「晚一点生效」。
-+ * 只在 YTFolia.properties 里打开了对应生电机器开关时才会走到这里。
++ * <p>This version instead queues a task on the target region when the block is outside this region but its chunk is loaded, which amounts to "taking effect a little later".
++ * This path is only reached when the matching redstone machine switch is enabled in YTFolia.properties.
 + *
-+ * <p>用 ThreadLocal 深度计数防止两个区域互相转发形成死循环。
++ * <p>A ThreadLocal depth counter prevents two regions from forwarding to each other in a loop.
 + */
 +public final class YTFoliaRedstoneForwarder {
 +
@@ -37,11 +37,11 @@ index 0000000000000000000000000000000000000000..2c2da2c6e2d4b6c672e7f63dd6595cb4
 +    }
 +
 +    /**
-+     * 需要转发就排任务并返回 true（调用方应跳过本地执行）。
++     * Queue a task and return true when forwarding is needed (the caller should skip local execution).
 +     *
-+     * @param level 世界
-+     * @param pos   目标方块位置
-+     * @param task  要执行的动作，会在目标区域线程上跑
++     * @param level the world
++     * @param pos   the target block position
++     * @param task  the action to run, executed on the target region thread
 +     */
 +    public static boolean forwardIfNeeded(final Level level, final BlockPos pos, final Runnable task) {
 +        if (!YTFoliaRedstone.CROSS_REGION_UPDATES) {
@@ -51,13 +51,13 @@ index 0000000000000000000000000000000000000000..2c2da2c6e2d4b6c672e7f63dd6595cb4
 +            return false;
 +        }
 +        if (TickThread.isTickThreadFor(level, pos, 16)) {
-+            return false; // 本区域，正常同步执行
++            return false; // same region, execute synchronously as usual
 +        }
 +        if (DEPTH.get() > 0) {
-+            return false; // 已经是被转发过来的更新，不再往外转，避免来回弹
++            return false; // already a forwarded update, do not forward again to avoid ping-ponging
 +        }
 +        if (serverLevel.getChunkIfLoaded(pos) == null) {
-+            return false; // 区块没加载，保持 Folia 的丢弃行为
++            return false; // chunk not loaded, keep Folia's drop behaviour
 +        }
 +        RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
 +            serverLevel, pos.getX() >> 4, pos.getZ() >> 4, () -> {
@@ -81,7 +81,7 @@ index a71916d41a6e02106fd73725dfb180170bed00d6..15a35c18d40d023b75c8195259314c35
                  && level.getBlockEntity(pushedPos) instanceof PistonMovingBlockEntity pistonEntity
                  && pistonEntity.isExtending()
 -                && (pistonEntity.getProgress(0.0F) < 0.5F || level.getRedstoneGameTime() == pistonEntity.getLastTicked() || ((ServerLevel)level).isHandlingTick())) { // Folia - region threading
-+                && (pistonEntity.getProgress(0.0F) < 0.5F || (io.papermc.paper.configuration.YTFoliaRedstone.PISTON_VANILLA_TIMING ? level.getGameTime() : level.getRedstoneGameTime()) == pistonEntity.getLastTicked() || ((ServerLevel)level).isHandlingTick())) { // Folia - region threading // YTFolia - 生电机器：破基岩/无头活塞要原版时序
++                && (pistonEntity.getProgress(0.0F) < 0.5F || (io.papermc.paper.configuration.YTFoliaRedstone.PISTON_VANILLA_TIMING ? level.getGameTime() : level.getRedstoneGameTime()) == pistonEntity.getLastTicked() || ((ServerLevel)level).isHandlingTick())) { // Folia - region threading // YTFolia - redstone machines: bedrock breakers / headless pistons need vanilla timing
                  event = 2;
              }
  
@@ -94,7 +94,7 @@ index df068a03663411e723a83a5c998e7a3f17b7e628..f7515b43aa1332ee5a5598cdd0533bd5
          super.updateTicks(fromTickOffset, fromRedstoneTimeOffset);
          if (this.lastTicked != Long.MIN_VALUE) {
 -            this.lastTicked += fromRedstoneTimeOffset;
-+            this.lastTicked += io.papermc.paper.configuration.YTFoliaRedstone.PISTON_VANILLA_TIMING ? fromTickOffset : fromRedstoneTimeOffset; // YTFolia - 生电机器：跟着上面用的时钟走
++            this.lastTicked += io.papermc.paper.configuration.YTFoliaRedstone.PISTON_VANILLA_TIMING ? fromTickOffset : fromRedstoneTimeOffset; // YTFolia - redstone machines: follow the clock used above
          }
      }
      // Folia end - region threading
@@ -103,7 +103,7 @@ index df068a03663411e723a83a5c998e7a3f17b7e628..f7515b43aa1332ee5a5598cdd0533bd5
  
      public static void tick(final Level level, final BlockPos pos, final BlockState state, final PistonMovingBlockEntity entity) {
 -        entity.lastTicked = level.getRedstoneGameTime(); // Folia - region threading
-+        entity.lastTicked = io.papermc.paper.configuration.YTFoliaRedstone.PISTON_VANILLA_TIMING ? level.getGameTime() : level.getRedstoneGameTime(); // YTFolia - 生电机器：破基岩/无头活塞要原版时序
++        entity.lastTicked = io.papermc.paper.configuration.YTFoliaRedstone.PISTON_VANILLA_TIMING ? level.getGameTime() : level.getRedstoneGameTime(); // YTFolia - redstone machines: bedrock breakers / headless pistons need vanilla timing
          entity.progressO = entity.progress;
          if (entity.progressO >= 1.0F) {
              if (level.isClientSide() && entity.deathTicks < 5) {
@@ -115,7 +115,7 @@ index 16a0a789b930ec4fb92a03bc8f25e98053f0773a..44699917f37950babe7b521b0edf2e59
              }
  
              NeighborUpdater.executeUpdate(level, state, neighborPos, this.sourceBlock, orientation, false, this.sourcePos); // Paper - Add source block to BlockPhysicsEvent
-+            } else { // YTFolia - 生电机器：跨区域时转发到目标区域
++            } else { // YTFolia - redstone machines: forward to the target region when crossing regions
 +            io.papermc.paper.threadedregions.YTFoliaRedstoneForwarder.forwardIfNeeded(level, neighborPos, () -> {
 +                BlockState forwardedState = level.getBlockState(neighborPos);
 +                Orientation forwardedOrientation = null;
@@ -133,7 +133,7 @@ index 16a0a789b930ec4fb92a03bc8f25e98053f0773a..44699917f37950babe7b521b0edf2e59
          public boolean runNext(final Level level) {
              if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, this.pos, 25) && level.getChunkIfLoaded(this.pos) != null) { // Folia - block updates in unloaded chunks
              NeighborUpdater.executeShapeUpdate(level, this.direction, this.pos, this.neighborPos, this.neighborState, this.updateFlags, this.updateLimit);
-+            } else { // YTFolia - 生电机器：跨区域时转发到目标区域，而不是直接丢掉
++            } else { // YTFolia - redstone machines: forward to the target region when crossing regions instead of dropping the update
 +            io.papermc.paper.threadedregions.YTFoliaRedstoneForwarder.forwardIfNeeded(level, this.pos, () -> NeighborUpdater.executeShapeUpdate(level, this.direction, this.pos, this.neighborPos, this.neighborState, this.updateFlags, this.updateLimit));
              } // Folia - block updates in unloaded chunks
              return false;
@@ -142,7 +142,7 @@ index 16a0a789b930ec4fb92a03bc8f25e98053f0773a..44699917f37950babe7b521b0edf2e59
          public boolean runNext(final Level level) {
              BlockState state = !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, this.pos, 25) ? null : level.getBlockStateIfLoaded(this.pos); // Folia - block updates in unloaded chunks
              if (state != null) NeighborUpdater.executeUpdate(level, state, this.pos, this.block, this.orientation, false); // Folia - block updates in unloaded chunks
-+            else io.papermc.paper.threadedregions.YTFoliaRedstoneForwarder.forwardIfNeeded(level, this.pos, () -> { // YTFolia - 生电机器：跨区域转发
++            else io.papermc.paper.threadedregions.YTFoliaRedstoneForwarder.forwardIfNeeded(level, this.pos, () -> { // YTFolia - redstone machines: cross-region forwarding
 +                BlockState forwarded = level.getBlockStateIfLoaded(this.pos);
 +                if (forwarded != null) NeighborUpdater.executeUpdate(level, forwarded, this.pos, this.block, this.orientation, false);
 +            });

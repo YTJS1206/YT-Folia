@@ -19,16 +19,16 @@ index 0000000000000000000000000000000000000000..bb48e1b6d94b434650d00bfa5f695146
 +import java.util.Locale;
 +
 +/**
-+ * YTFolia - 把「玩家所在区域」的 MSPT / TPS / 负载 / 区域编号暴露给插件（例如 YTtab）。
++ * YTFolia - exposes the MSPT / TPS / load / region id of the player's region to plugins (e.g. YTtab).
 + *
-+ * <p>YTFolia 是区域化多线程：每个区域由各自的线程 tick，各区域 MSPT 完全不同，
-+ * 全服平均的 /mspt、/tps 对玩家体验没有参考价值，只有脚下这个区域的数字有意义。
++ * <p>YTFolia is regionised multi-threading: each region is ticked by its own thread, so MSPT differs between
++ * regions and the server-wide average /mspt and /tps mean nothing to player experience; only the region underfoot matters.
 + *
-+ * <p>插件那边（YTtab）通过反射调用 {@link #currentRegionInfo()}，
-+ * 并且**必须在玩家所在的区域线程上调用**（YTtab 用的是玩家自己的定时任务，满足这个条件）。
++ * <p>The plugin side (YTtab) calls {@link #currentRegionInfo()} via reflection,
++ * and **it must be called on the region thread the player is in** (YTtab uses the player's own scheduled task, which satisfies this).
 + *
-+ * <p>返回数组：{@code [0]=MSPT 两位小数, [1]=TPS 两位小数, [2]=负载百分比, [3]=区域编号}；
-+ * 区域还没就绪时返回 {@code null}。
++ * <p>Returned array: {@code [0]=MSPT (2 decimals), [1]=TPS (2 decimals), [2]=load percentage, [3]=region id};
++ * returns {@code null} while the region is not ready yet.
 + */
 +public final class YTFoliaTab {
 +
@@ -36,9 +36,9 @@ index 0000000000000000000000000000000000000000..bb48e1b6d94b434650d00bfa5f695146
 +    }
 +
 +    /**
-+     * 读当前区域的数据。<b>必须在目标玩家所在的区域线程上调用。</b>
++     * Reads the data of the current region. <b>Must be called on the region thread of the target player.</b>
 +     *
-+     * @return 长度 4 的字符串数组，取不到返回 null
++     * @return a string array of length 4, or null when unavailable
 +     */
 +    public static String[] currentRegionInfo() {
 +        final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region =
@@ -62,8 +62,8 @@ index 0000000000000000000000000000000000000000..bb48e1b6d94b434650d00bfa5f695146
 +    }
 +
 +    /**
-+     * 同上，但接收玩家参数（方便插件调用时语义更清楚）。
-+     * <b>同样必须在玩家所在区域线程上调用。</b>
++     * Same as above, but takes a player argument (clearer semantics when called from a plugin).
++     * <b>It must likewise be called on the region thread the player is in.</b>
 +     */
 +    public static String[] currentRegionInfo(final ServerPlayer player) {
 +        return currentRegionInfo();

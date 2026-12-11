@@ -8,27 +8,27 @@ diff --git a/src/main/java/com/destroystokyo/paper/profile/CraftPlayerProfile.ja
 index 310c0917fbae3f632cce9b391cbb02f584c06b70..69fa163ae0ecdadc43fccbd52a59a593f4028569 100644
 --- a/src/main/java/com/destroystokyo/paper/profile/CraftPlayerProfile.java
 +++ b/src/main/java/com/destroystokyo/paper/profile/CraftPlayerProfile.java
-@@ -41,6 +41,145 @@ import org.jetbrains.annotations.NotNull;
+@@ -41,6 +41,120 @@ import org.jetbrains.annotations.NotNull;
  @SerializableAs("PlayerProfile")
  public class CraftPlayerProfile implements PlayerProfile, SharedPlayerProfile {
  
 +    /**
-+     * YTFolia - 是否允许中文等非 ASCII 字符的玩家名。
-+     * 由服务端根目录的 YTFolia.properties 里的 allow-non-ascii-names 控制。
-+     * 默认 false，即保持 Minecraft 原版行为。
++     * YTFolia - Whether to allow non-ASCII player names such as Chinese names.
++     * Kept for backwards compatibility; the English build does not expose this option in YTFolia.properties.
++     * Defaults to false, which keeps vanilla Minecraft behavior.
 +     */
 +    public static boolean allowNonAsciiNames = false;
 +
 +    /**
-+     * YTFolia - 服务端 GUI 窗口标题。
-+     * 由 YTFolia.properties 里的 window-title 控制。
-+     * null 表示保持原版（Minecraft server）。
++     * YTFolia - Server GUI window title.
++     * Controlled by window-title in YTFolia.properties.
++     * null keeps the vanilla title (Minecraft server).
 +     */
 +    public static String windowTitle = null;
 +
 +    /**
-+     * YTFolia - 读取服务端根目录的 YTFolia.properties。
-+     * 文件不存在时，从 jar 内置资源释放一份带完整中文注释的默认配置。
++     * YTFolia - Reads YTFolia.properties from the server root directory.
++     * If the file does not exist, releases the default configuration bundled in the jar, with full comments.
 +     */
 +    private static void loadYTFoliaConfiguration() {
 +        final java.io.File file = new java.io.File(System.getProperty("user.dir"), "YTFolia.properties");
@@ -41,22 +41,22 @@ index 310c0917fbae3f632cce9b391cbb02f584c06b70..69fa163ae0ecdadc43fccbd52a59a593
 +            allowNonAsciiNames = Boolean.parseBoolean(properties.getProperty("allow-non-ascii-names", "false").trim());
 +            final String title = properties.getProperty("window-title", "ytfolia").trim();
 +            windowTitle = ("ytfolia".equalsIgnoreCase(title) || title.isEmpty()) ? null : title;
-+            org.bukkit.Bukkit.getLogger().info("[YTFolia] \u4e2d\u6587\u540d\u652f\u6301 allow-non-ascii-names = " + allowNonAsciiNames);
-+            org.bukkit.Bukkit.getLogger().info("[YTFolia] \u7a97\u53e3\u6807\u9898 window-title = " + (windowTitle == null ? "(\u539f\u7248)" : windowTitle));
++            org.bukkit.Bukkit.getLogger().info("[YTFolia] non-ASCII name support: allow-non-ascii-names = " + allowNonAsciiNames);
++            org.bukkit.Bukkit.getLogger().info("[YTFolia] window title window-title = " + (windowTitle == null ? "(vanilla)" : windowTitle));
 +        } catch (final Exception ex) {
 +            allowNonAsciiNames = false;
 +            windowTitle = null;
-+            org.bukkit.Bukkit.getLogger().warning("[YTFolia] \u8bfb\u53d6 YTFolia.properties \u5931\u8d25\uff0c\u4e2d\u6587\u540d\u652f\u6301\u5df2\u5173\u95ed\uff1a" + ex);
++            org.bukkit.Bukkit.getLogger().warning("[YTFolia] Failed to read YTFolia.properties: " + ex);
 +        }
 +    }
 +
 +    /**
-+     * YTFolia - 把 jar 内置的 YTFolia.properties 释放到服务端根目录（UTF-8 编码）。
++     * YTFolia - Releases the YTFolia.properties bundled in the jar into the server root (UTF-8).
 +     */
 +    private static void writeDefaultYTFoliaConfiguration(final java.io.File file) {
 +        try (java.io.InputStream in = CraftPlayerProfile.class.getResourceAsStream("/YTFolia.properties")) {
 +            if (in == null) {
-+                org.bukkit.Bukkit.getLogger().warning("[YTFolia] jar \u5185\u672a\u627e\u5230\u5185\u7f6e\u7684 YTFolia.properties\uff0c\u4f7f\u7528\u5185\u7f6e\u5907\u4efd");
++                org.bukkit.Bukkit.getLogger().warning("[YTFolia] Bundled YTFolia.properties not found in jar, using the built-in fallback");
 +                writeFallbackYTFoliaConfiguration(file);
 +                return;
 +            }
@@ -69,71 +69,46 @@ index 310c0917fbae3f632cce9b391cbb02f584c06b70..69fa163ae0ecdadc43fccbd52a59a593
 +            try (java.io.Writer writer = new java.io.OutputStreamWriter(new java.io.FileOutputStream(file), java.nio.charset.StandardCharsets.UTF_8)) {
 +                writer.write(buffer.toString(java.nio.charset.StandardCharsets.UTF_8.name()));
 +            }
-+            org.bukkit.Bukkit.getLogger().info("[YTFolia] \u5df2\u4ece jar \u91ca\u653e\u9ed8\u8ba4\u914d\u7f6e\u6587\u4ef6 " + file.getAbsolutePath());
++            org.bukkit.Bukkit.getLogger().info("[YTFolia] Released the default configuration file from jar " + file.getAbsolutePath());
 +        } catch (final Exception ex) {
-+            org.bukkit.Bukkit.getLogger().warning("[YTFolia] \u91ca\u653e YTFolia.properties \u5931\u8d25\uff1a" + ex);
++            org.bukkit.Bukkit.getLogger().warning("[YTFolia] Failed to release YTFolia.properties: " + ex);
 +        }
 +    }
 +
 +    /**
-+     * YTFolia - jar 内置资源缺失时的兜底（内容与内置资源一致）。
++     * YTFolia - Fallback used when the bundled jar resource is missing (same content as the bundled resource).
 +     */
 +    private static void writeFallbackYTFoliaConfiguration(final java.io.File file) {
 +        final String[] lines = {
 +            "# ===================================================================\n",
-+            "#                     YTFolia \u670d\u52a1\u7aef\u914d\u7f6e\u6587\u4ef6\n",
++            "#                     YTFolia server configuration file\n",
 +            "# ===================================================================\n",
-+            "# \u672c\u6587\u4ef6\u7528\u4e8e\u63a7\u5236 YTFolia \u670d\u52a1\u7aef\u7684\u884c\u4e3a\u3002\n",
-+            "# \u4fee\u6539\u672c\u6587\u4ef6\u540e\uff0c\u9700\u8981\u91cd\u542f\u670d\u52a1\u5668\u624d\u80fd\u751f\u6548\u3002\n",
-+            "# \u6587\u4ef6\u7f16\u7801\uff1aUTF-8\uff08\u4e0d\u8981\u6539\u6210\u5176\u4ed6\u7f16\u7801\uff0c\u4f1a\u5bfc\u81f4\u4e2d\u6587\u4e71\u7801\uff09\n",
++            "# This file controls the behavior of the YTFolia server.\n",
++            "# Restart the server for this change to take effect.\n",
++            "# File encoding: UTF-8 (do not change it, other encodings corrupt non-ASCII text)\n",
 +            "# ===================================================================\n",
 +            "\n",
 +            "# -------------------------------------------------------------------\n",
-+            "# \u662f\u5426\u5141\u8bb8\u4e2d\u6587\u6216\u5176\u4ed6\u8bed\u8a00\u7684\u73a9\u5bb6\u540d\u8fdb\u5165\u670d\u52a1\u5668\n",
++            "# Title of the server GUI window\n",
 +            "# -------------------------------------------------------------------\n",
-+            "# \u8bf4\u660e\uff1a\n",
-+            "#   Minecraft \u539f\u7248\u73a9\u5bb6\u540d\u6821\u9a8c\u53ea\u5141\u8bb8 [A-Za-z0-9_]\uff0c\n",
-+            "#   \u4e2d\u6587\u3001\u65e5\u6587\u3001\u4fc4\u6587\u3001\u97e9\u6587\u7b49\u975e ASCII \u5b57\u7b26\u7684\u73a9\u5bb6\u540d\u4f1a\u88ab\u62d2\u7edd\uff0c\n",
-+            "#   \u62a5\u9519\uff1aThe name of the profile contains invalid characters\n",
++            "# Notes:\n",
++            "#   The server opens a Swing window on startup (the Stats / Memory / TPS / Players one),\n",
++            "#   its top-left text is hardcoded to Minecraft server and cannot be changed.\n",
++            "#   This option lets you replace it with any name you like, non-ASCII included.\n",
 +            "#\n",
-+            "# \u53ef\u9009\u503c\uff1a\n",
-+            "#   true  = \u5141\u8bb8\uff08\u653e\u5bbd\u540d\u5b57\u6821\u9a8c\uff0c\u4e2d\u6587\u7b49\u73a9\u5bb6\u540d\u53ef\u4ee5\u6b63\u5e38\u767b\u5f55\uff09\n",
-+            "#   false = \u7981\u6b62\uff08Minecraft \u539f\u7248\u884c\u4e3a\uff0c\u53ea\u5141\u8bb8\u82f1\u6587\u3001\u6570\u5b57\u3001\u4e0b\u5212\u7ebf\uff09\n",
++            "# Values:\n",
++            "#   ytfolia   = keep vanilla (shows Minecraft server)\n",
++            "#   any other text = shown as written, for example:\n",
++            "#     window-title=YT Server\n",
++            "#     window-title=YT Server 1.21.11\n",
 +            "#\n",
-+            "# \u5efa\u8bae\uff1a\n",
-+            "#   \u5982\u679c\u670d\u52a1\u5668\u9762\u5411\u4e2d\u6587\u73a9\u5bb6\uff0c\u5efa\u8bae\u8bbe\u4e3a true\uff1b\n",
-+            "#   \u5982\u679c\u670d\u52a1\u5668\u5bf9\u540d\u5b57\u89c4\u8303\u6709\u4e25\u683c\u8981\u6c42\uff08\u4f8b\u5982\u4f7f\u7528\u63d2\u4ef6\u505a\u540d\u5b57\u6821\u9a8c\uff09\uff0c\n",
-+            "#   \u5efa\u8bae\u8bbe\u4e3a false\uff0c\u9632\u6b62\u5f02\u5e38\u5b57\u7b26\u5e26\u6765\u95ee\u9898\u3002\n",
++            "# Note:\n",
++            "#   1. Only affects the window title you see locally; what players see in the server list is the MOTD,\n",
++            "#      which is unrelated (change the MOTD via motd= in server.properties).\n",
++            "#   2. Empty or ytfolia both keep the vanilla title.\n",
++            "#   3. The title is rewritten about 3 seconds after startup, which is expected.\n",
 +            "#\n",
-+            "# \u6ce8\u610f\uff1a\n",
-+            "#   \u672c\u5f00\u5173\u53ea\u653e\u5bbd\u5b57\u7b26\u8303\u56f4\uff0c\u4e0d\u653e\u5f00\u957f\u5ea6\u4e0a\u9650\u3002\n",
-+            "#   \u73a9\u5bb6\u540d\u4e0a\u9650\u4ecd\u7136\u662f 16 \u4e2a\u5b57\u7b26\uff0c\u6309 UTF-16 \u4ee3\u7801\u5355\u5143\u8ba1\u7b97\uff0c\n",
-+            "#   \u4e00\u4e2a\u4e2d\u6587\u5b57\u7b97 1 \u4e2a\uff0c\u4e00\u4e2a emoji \u4e4b\u7c7b\u7684\u5b57\u7b26\u7b97 2 \u4e2a\u3002\n",
-+            "#\n",
-+            "# \u4fee\u6539\u540e\u91cd\u542f\u670d\u52a1\u5668\u751f\u6548\u3002\n",
-+            "allow-non-ascii-names=false\n",
-+            "\n",
-+            "# -------------------------------------------------------------------\n",
-+            "# \u670d\u52a1\u7aef GUI \u7a97\u53e3\u7684\u6807\u9898\n",
-+            "# -------------------------------------------------------------------\n",
-+            "# \u8bf4\u660e\uff1a\n",
-+            "#   \u670d\u52a1\u5668\u542f\u52a8\u65f6\u4f1a\u5f39\u51fa\u4e00\u4e2a Swing \u7a97\u53e3\uff08Stats / Memory / TPS / Players \u90a3\u4e2a\uff09\uff0c\n",
-+            "#   \u7a97\u53e3\u5de6\u4e0a\u89d2\u539f\u672c\u56fa\u5b9a\u663e\u793a Minecraft server\uff0c\u65e0\u6cd5\u4fee\u6539\u3002\n",
-+            "#   \u672c\u9879\u53ef\u4ee5\u628a\u5b83\u6539\u6210\u4f60\u60f3\u8981\u7684\u540d\u5b57\uff0c\u652f\u6301\u4e2d\u6587\u3002\n",
-+            "#\n",
-+            "# \u53ef\u9009\u503c\uff1a\n",
-+            "#   ytfolia   = \u4fdd\u6301\u539f\u7248\uff08\u5373\u663e\u793a Minecraft server\uff09\n",
-+            "#   \u5176\u4ed6\u4efb\u610f\u6587\u5b57 = \u663e\u793a\u4e3a\u4f60\u5199\u7684\u5185\u5bb9\uff0c\u4f8b\u5982\uff1a\n",
-+            "#     window-title=YT\u670d\u52a1\u5668\n",
-+            "#     window-title=YT \u670d\u52a1\u5668 1.21.11\n",
-+            "#\n",
-+            "# \u6ce8\u610f\uff1a\n",
-+            "#   1. \u53ea\u5f71\u54cd\u4f60\u672c\u673a\u770b\u5230\u7684\u7a97\u53e3\u6807\u9898\uff1b\u73a9\u5bb6\u5728\u670d\u52a1\u5668\u5217\u8868\u91cc\u770b\u5230\u7684\u662f MOTD\uff0c\n",
-+            "#      \u8ddf\u8fd9\u4e2a\u65e0\u5173\uff08MOTD \u8bf7\u5728 server.properties \u7684 motd= \u91cc\u6539\uff09\u3002\n",
-+            "#   2. \u7559\u7a7a\u6216\u5199 ytfolia \u90fd\u4f1a\u4fdd\u6301\u539f\u7248\u3002\n",
-+            "#   3. \u7a97\u53e3\u6807\u9898\u5728\u670d\u52a1\u5668\u542f\u52a8\u540e\u7ea6 3 \u79d2\u624d\u88ab\u6539\u5199\uff0c\u5c5e\u6b63\u5e38\u73b0\u8c61\u3002\n",
-+            "#\n",
-+            "# \u4fee\u6539\u540e\u91cd\u542f\u670d\u52a1\u5668\u751f\u6548\u3002\n",
++            "# Restart the server for this change to take effect.\n",
 +            "window-title=ytfolia\n",
 +            "\n",
 +        };
@@ -144,7 +119,7 @@ index 310c0917fbae3f632cce9b391cbb02f584c06b70..69fa163ae0ecdadc43fccbd52a59a593
 +        try (java.io.Writer writer = new java.io.OutputStreamWriter(new java.io.FileOutputStream(file), java.nio.charset.StandardCharsets.UTF_8)) {
 +            writer.write(builder.toString());
 +        } catch (final Exception ex) {
-+            org.bukkit.Bukkit.getLogger().warning("[YTFolia] \u751f\u6210\u5907\u4efd\u914d\u7f6e\u5931\u8d25\uff1a" + ex);
++            org.bukkit.Bukkit.getLogger().warning("[YTFolia] Failed to write the fallback configuration: " + ex);
 +        }
 +    }
 +
@@ -154,12 +129,12 @@ index 310c0917fbae3f632cce9b391cbb02f584c06b70..69fa163ae0ecdadc43fccbd52a59a593
      private boolean emptyName;
      private boolean emptyUUID;
      private GameProfile profile;
-@@ -332,7 +471,7 @@ public class CraftPlayerProfile implements PlayerProfile, SharedPlayerProfile {
+@@ -332,7 +446,7 @@ public class CraftPlayerProfile implements PlayerProfile, SharedPlayerProfile {
  
      private static GameProfile createAuthLibProfile(UUID uniqueId, String name) {
          Preconditions.checkArgument(name == null || name.length() <= 16, "Name cannot be longer than 16 characters");
 -        Preconditions.checkArgument(name == null || StringUtil.isValidPlayerName(name), "The name of the profile contains invalid characters: %s", name);
-+        Preconditions.checkArgument(name == null || allowNonAsciiNames || StringUtil.isValidPlayerName(name), "The name of the profile contains invalid characters: %s", name); // YTFolia - 中文名支持
++        Preconditions.checkArgument(name == null || allowNonAsciiNames || StringUtil.isValidPlayerName(name), "The name of the profile contains invalid characters: %s", name); // YTFolia - non-ASCII name support
          return new GameProfile(
              uniqueId != null ? uniqueId : Util.NIL_UUID,
              name != null ? name : "",
@@ -167,12 +142,12 @@ diff --git a/src/main/java/io/papermc/paper/datacomponent/item/PaperResolvablePr
 index ecafbf6ea8b237e734907a80f8795648f357427c..5a5a62cb39b8d11230daee8f7976e32708c3929a 100644
 --- a/src/main/java/io/papermc/paper/datacomponent/item/PaperResolvableProfile.java
 +++ b/src/main/java/io/papermc/paper/datacomponent/item/PaperResolvableProfile.java
-@@ -179,7 +179,7 @@ public record PaperResolvableProfile(
+@@ -179,7 +293,7 @@ public record PaperResolvableProfile(
          public ResolvableProfile.Builder name(final @Nullable String name) {
              if (name != null) {
                  Preconditions.checkArgument(name.length() <= 16, "name cannot be more than 16 characters, was %s", name.length());
 -                Preconditions.checkArgument(StringUtil.isValidPlayerName(name), "name cannot include invalid characters, was %s", name);
-+                Preconditions.checkArgument(com.destroystokyo.paper.profile.CraftPlayerProfile.allowNonAsciiNames || StringUtil.isValidPlayerName(name), "name cannot include invalid characters, was %s", name); // YTFolia - 中文名支持
++                Preconditions.checkArgument(com.destroystokyo.paper.profile.CraftPlayerProfile.allowNonAsciiNames || StringUtil.isValidPlayerName(name), "name cannot include invalid characters, was %s", name); // YTFolia - non-ASCII name support
              }
              this.name = name;
              return this;
@@ -180,19 +155,19 @@ diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/ja
 index 25fb3d3fd8626ae6a5f24b2ff334e0100b629e9a..1181a909137041925e4e265b9c57dff36f86f522 100644
 --- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
 +++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
-@@ -462,8 +462,44 @@ public final class CraftServer implements Server {
+@@ -462,8 +576,44 @@ public final class CraftServer implements Server {
          this.potionBrewer = new io.papermc.paper.potion.PaperPotionBrewer(console); // Paper - custom potion mixes
          datapackManager = new io.papermc.paper.datapack.PaperDatapackManager(console.getPackRepository()); // Paper
          this.spark = new io.papermc.paper.SparksFly(this); // Paper - spark
 +
-+        // YTFolia - 把服务端 GUI 窗口的标题改成配置里的名字
++        // YTFolia - apply the configured name to the server GUI window title
 +        this.setYTFoliaWindowTitle();
      }
  
 +    /**
-+     * YTFolia - 把服务端 GUI 窗口的标题改成 YTFolia.properties 里 window-title 配置的名字。
-+     * 原版标题由 net.minecraft.server.gui.MinecraftServerGui 写死为 Minecraft server，
-+     * 这里在服务器启动后延迟一小段时间，找到窗口直接改名，不改动原版类。
++     * YTFolia - Sets the server GUI window title to the name configured in window-title in YTFolia.properties.
++     * The vanilla title is hardcoded to Minecraft server by net.minecraft.server.gui.MinecraftServerGui,
++     * so this waits a moment after startup and then finds the window and renames it, without touching the vanilla class.
 +     */
 +    private void setYTFoliaWindowTitle() {
 +        final String title = com.destroystokyo.paper.profile.CraftPlayerProfile.windowTitle;
@@ -214,33 +189,33 @@ index 25fb3d3fd8626ae6a5f24b2ff334e0100b629e9a..1181a909137041925e4e265b9c57dff3
 +                    applied = true;
 +                }
 +            } catch (final Throwable ex) {
-+                this.getLogger().warning("[YTFolia] \u6539\u7a97\u53e3\u6807\u9898\u5931\u8d25\uff1a" + ex);
++                this.getLogger().warning("[YTFolia] Failed to change the window title: " + ex);
 +                return;
 +            }
 +            if (applied) {
-+                this.getLogger().info("[YTFolia] \u5df2\u628a\u670d\u52a1\u7aef\u7a97\u53e3\u6807\u9898\u6539\u4e3a\uff1a" + title);
++                this.getLogger().info("[YTFolia] Server window title changed to: " + title);
 +            }
 +        }, 3L, java.util.concurrent.TimeUnit.SECONDS);
 +    }
      public boolean getCommandBlockOverride(String command) {
          return this.overrideAllCommandBlockCommands || this.commandsConfiguration.getStringList("command-block-overrides").contains(command);
      }
-@@ -1180,7 +1216,7 @@ public final class CraftServer implements Server {
+@@ -1180,7 +1330,7 @@ public final class CraftServer implements Server {
  
      @Override
      public World createWorld(WorldCreator creator) {
 -        if (true) throw new UnsupportedOperationException(); // Folia - not implemented properly yet
-+        // YTFolia - 解除 Folia 对运行时创建世界的封锁，改由 Folia 自己的 RegionizedServer.addWorld 完成注册
++        // YTFolia - lift Folia's block on creating worlds at runtime, registration is done by Folia's own RegionizedServer.addWorld
          Preconditions.checkState(this.console.getAllLevels().iterator().hasNext(), "Cannot create additional worlds on STARTUP");
          //Preconditions.checkState(!this.console.isIteratingOverLevels, "Cannot create a world while worlds are being ticked"); // Paper - Cat - Temp disable. We'll see how this goes.
          Preconditions.checkArgument(creator != null, "WorldCreator cannot be null");
-@@ -1317,7 +1353,12 @@ public final class CraftServer implements Server {
+@@ -1317,7 +1467,12 @@ public final class CraftServer implements Server {
              loadedWorldData
          );
  
 -        if (!(this.worlds.containsKey(name.toLowerCase(Locale.ROOT)))) {
-+        // YTFolia - Folia 的注册流程在 prepareLevel 之后才把世界写进 worlds 表，
-+        // 原来这里先判断再准备世界，顺序反了会直接 return null，所以改成兜底注册。
++        // YTFolia - Folia writes the world into the worlds map only after prepareLevel,
++        // the old code checked before the world was prepared and would return null, so register it as a fallback.
 +        if (this.getWorld(name) == null) {
 +            this.addWorld(serverLevel.getWorld());
 +        }
@@ -252,12 +227,12 @@ diff --git a/src/main/java/org/bukkit/craftbukkit/profile/CraftPlayerProfile.jav
 index 44ce9fac2cf8b497eb9ce14cc7f15048929849fa..7a21d1d162b73c65c7f0eed7a01409b303082482 100644
 --- a/src/main/java/org/bukkit/craftbukkit/profile/CraftPlayerProfile.java
 +++ b/src/main/java/org/bukkit/craftbukkit/profile/CraftPlayerProfile.java
-@@ -50,7 +50,7 @@ public final class CraftPlayerProfile implements PlayerProfile, com.destroystoky
+@@ -50,7 +205,7 @@ public final class CraftPlayerProfile implements PlayerProfile, com.destroystoky
              Preconditions.checkArgument((uniqueId != null) || !StringUtils.isBlank(name), "uniqueId is null or name is blank");
          }
          Preconditions.checkArgument(name == null || name.length() <= 16, "The name of the profile is longer than 16 characters"); // Paper - Validate
 -        Preconditions.checkArgument(name == null || net.minecraft.util.StringUtil.isValidPlayerName(name), "The name of the profile contains invalid characters: %s", name); // Paper - Validate
-+        Preconditions.checkArgument(name == null || com.destroystokyo.paper.profile.CraftPlayerProfile.allowNonAsciiNames || net.minecraft.util.StringUtil.isValidPlayerName(name), "The name of the profile contains invalid characters: %s", name); // Paper - Validate // YTFolia - 中文名支持
++        Preconditions.checkArgument(name == null || com.destroystokyo.paper.profile.CraftPlayerProfile.allowNonAsciiNames || net.minecraft.util.StringUtil.isValidPlayerName(name), "The name of the profile contains invalid characters: %s", name); // Paper - Validate // YTFolia - non-ASCII name support
          this.uniqueId = uniqueId;
          this.name = name;
      }
@@ -266,60 +241,35 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..32941df3cf00f11cd4c7e88277ea2703ac2b80aa
 --- /dev/null
 +++ b/src/main/resources/YTFolia.properties
-@@ -0,0 +1,56 @@
+@@ -0,0 +155,31 @@
 +# ===================================================================
-+#                     YTFolia 服务端配置文件
++#                     YTFolia server configuration file
 +# ===================================================================
-+# 本文件用于控制 YTFolia 服务端的行为。
-+# 修改本文件后，需要重启服务器才能生效。
-+# 文件编码：UTF-8（不要改成其他编码，会导致中文乱码）
++# This file controls the behavior of the YTFolia server.
++# Restart the server for this change to take effect.
++# File encoding: UTF-8 (do not change it, other encodings corrupt non-ASCII text)
 +# ===================================================================
 +
 +# -------------------------------------------------------------------
-+# 是否允许中文或其他语言的玩家名进入服务器
++# Title of the server GUI window
 +# -------------------------------------------------------------------
-+# 说明：
-+#   Minecraft 原版玩家名校验只允许 [A-Za-z0-9_]，
-+#   中文、日文、俄文、韩文等非 ASCII 字符的玩家名会被拒绝，
-+#   报错：The name of the profile contains invalid characters
++# Notes:
++#   The server opens a Swing window on startup (the Stats / Memory / TPS / Players one),
++#   its top-left text is hardcoded to Minecraft server and cannot be changed.
++#   This option lets you replace it with any name you like, non-ASCII included.
 +#
-+# 可选值：
-+#   true  = 允许（放宽名字校验，中文等玩家名可以正常登录）
-+#   false = 禁止（Minecraft 原版行为，只允许英文、数字、下划线）
++# Values:
++#   ytfolia   = keep vanilla (shows Minecraft server)
++#   any other text = shown as written, for example:
++#     window-title=YT Server
++#     window-title=YT Server 1.21.11
 +#
-+# 建议：
-+#   如果服务器面向中文玩家，建议设为 true；
-+#   如果服务器对名字规范有严格要求（例如使用插件做名字校验），
-+#   建议设为 false，防止异常字符带来问题。
++# Note:
++#   1. Only affects the window title you see locally; what players see in the server list is the MOTD,
++#      which is unrelated (change the MOTD via motd= in server.properties).
++#   2. Empty or ytfolia both keep the vanilla title.
++#   3. The title is rewritten about 3 seconds after startup, which is expected.
 +#
-+# 注意：
-+#   本开关只放宽字符范围，不放开长度上限。
-+#   玩家名上限仍然是 16 个字符，按 UTF-16 代码单元计算，
-+#   一个中文字算 1 个，一个 emoji 之类的字符算 2 个。
-+#
-+# 修改后重启服务器生效。
-+allow-non-ascii-names=false
-+
-+# -------------------------------------------------------------------
-+# 服务端 GUI 窗口的标题
-+# -------------------------------------------------------------------
-+# 说明：
-+#   服务器启动时会弹出一个 Swing 窗口（Stats / Memory / TPS / Players 那个），
-+#   窗口左上角原本固定显示 Minecraft server，无法修改。
-+#   本项可以把它改成你想要的名字，支持中文。
-+#
-+# 可选值：
-+#   ytfolia   = 保持原版（即显示 Minecraft server）
-+#   其他任意文字 = 显示为你写的内容，例如：
-+#     window-title=YT服务器
-+#     window-title=YT 服务器 1.21.11
-+#
-+# 注意：
-+#   1. 只影响你本机看到的窗口标题；玩家在服务器列表里看到的是 MOTD，
-+#      跟这个无关（MOTD 请在 server.properties 的 motd= 里改）。
-+#   2. 留空或写 ytfolia 都会保持原版。
-+#   3. 窗口标题在服务器启动后约 3 秒才被改写，属正常现象。
-+#
-+# 修改后重启服务器生效。
++# Restart the server for this change to take effect.
 +window-title=ytfolia
 +

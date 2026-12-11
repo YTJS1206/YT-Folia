@@ -1,11 +1,11 @@
 From 5fc4a6b82ab4c5dab959381a0287cad9805ef820 Mon Sep 17 00:00:00 2001
 From: YT <yt@example.com>
 Date: Sat, 5 Dec 2026 22:30:10 +0800
-Subject: [PATCH] =?UTF-8?q?YTFolia:=20/setworldspawn=20=E5=A4=8D=E6=B4=BB?=
- =?UTF-8?q?=E7=82=B9=E7=B2=BE=E7=A1=AE=E5=88=B0=E6=96=B9=E5=9D=97=E3=80=81?=
- =?UTF-8?q?=E8=87=AA=E5=8A=A8=E5=85=B3=E9=97=AD=20respawn=5Fradius?=
- =?UTF-8?q?=E3=80=81=E8=AE=B0=E5=BD=95=E6=89=A7=E8=A1=8C=E8=80=85=E6=9C=9D?=
- =?UTF-8?q?=E5=90=91?=
+Subject: [PATCH] =?UTF-8?q?YTFolia:=20/setworldspawn=20respawn=20point?=
+ =?UTF-8?q?=20exact=20to=20the=20block,?=
+ =?UTF-8?q?=20auto-disable=20respawn=5Fradius,?=
+ =?UTF-8?q?=20record=20executor?=
+ =?UTF-8?q?=20rotation?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -32,7 +32,7 @@ index b5daec1..fb5ad8f 100644
              Commands.literal("setworldspawn")
                  .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
 -                .executes(c -> setSpawn(c.getSource(), BlockPos.containing(c.getSource().getPosition()), WorldCoordinates.ZERO_ROTATION))
-+                // YTFolia - 记录执行者朝向：玩家执行时用玩家视角，控制台为 0,0
++                // YTFolia - record the executor rotation: the player view when a player runs it, 0,0 for the console
 +                .executes(c -> {
 +                    final Vec2 rot = c.getSource().getRotation();
 +                    return setSpawn(c.getSource(), BlockPos.containing(c.getSource().getPosition()), rot.y, rot.x);
@@ -57,10 +57,10 @@ index b5daec1..fb5ad8f 100644
 +        final ServerLevel level = source.getLevel();
 +        final LevelData.RespawnData respawnData = LevelData.RespawnData.of(level.dimension(), pos, yaw, pitch);
          level.setRespawnData(respawnData);
-+        // YTFolia start - setworldspawn 后把 respawn_radius 设为 0，确保复活落在这个方块上
++        // YTFolia start - after setworldspawn, set respawn_radius to 0 so respawn always lands on this block
 +        if (level.getGameRules().get(GameRules.RESPAWN_RADIUS) > 0) {
 +            level.getGameRules().set(GameRules.RESPAWN_RADIUS, 0, level);
-+            source.sendSuccess(() -> Component.literal("YTFolia: 已将本世界的 respawn_radius 设为 0（复活会落在该方块上）"), true);
++            source.sendSuccess(() -> Component.literal("YTFolia: set respawn_radius to 0 for this world (respawn will land on that block)"), true);
 +        }
 +        // YTFolia end
          source.sendSuccess(
@@ -71,7 +71,6 @@ index b5daec1..fb5ad8f 100644
          return Command.SINGLE_SUCCESS;
      }
 -}
-\ No newline at end of file
 +}
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
 index 3e846ed..39c3d31 100644
@@ -81,7 +80,7 @@ index 3e846ed..39c3d31 100644
      // rets false when another attempt is required
      private static boolean trySpawnOrSchedule(ServerLevel world, net.minecraft.util.RandomSource random, int[] attemptCount, int maxAttempts,
                                                ca.spottedleaf.concurrentutil.completable.CallbackCompletable<org.bukkit.Location> toComplete) {
-+        // YTFolia start - respawn_radius=0 时严格使用 /setworldspawn 设置的方块位置（保留 Y，不按地表修正）
++        // YTFolia start - when respawn_radius=0 use exactly the block set by /setworldspawn (keep Y, no surface adjustment)
 +        if (world.getGameRules().get(GameRules.RESPAWN_RADIUS) <= 0) {
 +            selectSpawnWithoutRadius(world, world.getLevelData().getRespawnData().pos(), toComplete);
 +            return true;

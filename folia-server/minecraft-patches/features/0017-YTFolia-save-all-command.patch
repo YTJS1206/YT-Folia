@@ -36,19 +36,19 @@ index 299991905c24a7018f8ac60d0c16e56fa43cd710..e39db414092aeb253fb8fe5a4e4a01df
 +import java.util.concurrent.atomic.AtomicInteger;
 +
 +/**
-+ * YTFolia - 区域线程安全版的 /save-all。
++ * YTFolia - region thread-safe version of /save-all.
 + *
-+ * <p>原版实现在「主线程」直接调 {@code MinecraftServer#saveEverything}
-+ * → {@code ServerLevel#save} → {@code ChunkHolderManager#saveAllChunksRegionised}，
-+ * 而那个方法内部依赖 {@code TickRegionScheduler.getCurrentRegion()}，只能在拥有该区域的线程上跑，
-+ * 所以在 Folia 上会拿不到区域、什么也存不了（这也是上游把这条命令注释掉的原因）。
++ * <p>The vanilla implementation calls {@code MinecraftServer#saveEverything} directly on the main thread,
++ * which reaches {@code ServerLevel#save} and then {@code ChunkHolderManager#saveAllChunksRegionised}.
++ * That method internally relies on {@code TickRegionScheduler.getCurrentRegion()} and can only run on the thread owning
++ * the region, so on Folia it cannot obtain a region and saves nothing (which is also why upstream commented this command out).
 + *
-+ * <p>这里的做法：
++ * <p>The approach here:
 + * <ol>
-+ *   <li>先把命令的执行切到全局线程（区域线程上执行命令时不能阻塞）；</li>
-+ *   <li>枚举每个世界的所有区域，给每个区域排一个任务，让各区自己的线程保存自己拥有的区块；</li>
-+ *   <li>全部完成后回到全局线程：刷盘、存玩家数据、存 level.dat，然后把结果回给执行者；</li>
-+ *   <li>区域合并/卸载导致部分任务没跑成时，超时兜底收尾，不会让玩家一直等。</li>
++ *   <li>First switch command execution to the global thread (a region thread must not block);</li>
++ *   <li>Enumerate every region of every world and queue one task per region, so each region's own thread saves the chunks it owns;</li>
++ *   <li>When all are done, return to the global thread: flush, save player data, save level.dat, then report the result to the sender;</li>
++ *   <li>If region merge/unload prevents some tasks from running, the timeout finishes the job so players never wait forever.</li>
 + * </ol>
 + */
  public class SaveAllCommand {
@@ -57,7 +57,7 @@ index 299991905c24a7018f8ac60d0c16e56fa43cd710..e39db414092aeb253fb8fe5a4e4a01df
 +    private static final SimpleCommandExceptionType ERROR_FAILED =
 +        new SimpleCommandExceptionType(Component.translatable("commands.save.failed"));
 +
-+    /** 区域任务最多等这么久，超时就先刷盘收尾（正常情况一瞬间就完成了）。 */
++    /** How long to wait for the region tasks at most; on timeout, flush and finish anyway (normally this completes instantly). */
 +    private static final long REGION_SAVE_TIMEOUT_SECONDS = 30L;
  
      public static void register(final CommandDispatcher<CommandSourceStack> dispatcher) {
@@ -73,7 +73,7 @@ index 299991905c24a7018f8ac60d0c16e56fa43cd710..e39db414092aeb253fb8fe5a4e4a01df
  
 -    private static int saveAll(final CommandSourceStack source, final boolean flush) throws CommandSyntaxException {
 +    private static int saveAll(final CommandSourceStack source, final boolean flush) {
-+        // 这句在调用者自己的线程上回，安全
++        // Sent from the caller's own thread, which is safe
          source.sendSuccess(() -> Component.translatable("commands.save.saving"), false);
 -        MinecraftServer server = source.getServer();
 -        boolean success = server.saveEverything(true, flush, true);
@@ -89,7 +89,7 @@ index 299991905c24a7018f8ac60d0c16e56fa43cd710..e39db414092aeb253fb8fe5a4e4a01df
 +        return 1;
 +    }
 +
-+    /** 在全局线程上开始一次保存。 */
++    /** Start one save on the global thread. */
 +    private static void startSave(final CommandSourceStack source, final boolean flush) {
 +        final MinecraftServer server = source.getServer();
 +        final List<ServerLevel> worlds = new ArrayList<>();
@@ -117,18 +117,18 @@ index 299991905c24a7018f8ac60d0c16e56fa43cd710..e39db414092aeb253fb8fe5a4e4a01df
 +            final int chunkX = center == null ? 0 : center.x();
 +            final int chunkZ = center == null ? 0 : center.z();
 +
-+            // 排到「拥有这个区域的线程」上：只有它才能安全地遍历并保存自己的区块
++            // Queue onto the thread that owns this region: only it can safely walk and save its own chunks
 +            RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(world, chunkX, chunkZ, () -> {
 +                try {
 +                    ((ChunkSystemServerLevel) world).moonrise$getChunkTaskScheduler()
 +                        .chunkHolderManager
 +                        .saveAllChunks(false, false, false, false);
 +                } catch (final Throwable thr) {
-+                    MinecraftServer.LOGGER.error("[YTFolia] save-all 保存区域区块时出错（世界 "
-+                        + world.getWorld().getName() + "，区域中心 " + chunkX + "," + chunkZ + "）", thr);
++                    MinecraftServer.LOGGER.error("[YTFolia] save-all failed to save region chunks (world "
++                        + world.getWorld().getName() + ", region center " + chunkX + "," + chunkZ + ")", thr);
 +                } finally {
 +                    if (pending.decrementAndGet() == 0) {
-+                        // 让收尾回到全局线程做（刷盘、存玩家数据和 level.dat 都要在全局线程）
++                        // Let the finishing step run on the global thread (flush, player data and level.dat all need it)
 +                        RegionizedServer.getInstance().addTask(() -> finish(source, worlds, flush, finished));
 +                    }
 +                }
@@ -137,16 +137,16 @@ index 299991905c24a7018f8ac60d0c16e56fa43cd710..e39db414092aeb253fb8fe5a4e4a01df
  
 -        source.sendSuccess(() -> Component.translatable("commands.save.success"), true);
 -        return Command.SINGLE_SUCCESS;
-+        // 兜底：如果某些区域在等待期间被合并/卸载，任务可能不会执行，这时超时也要收尾
++        // Fallback: if some regions are merged/unloaded while waiting, their tasks may never run, so the timeout still finishes
 +        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(REGION_SAVE_TIMEOUT_SECONDS);
 +        RegionizedServer.getInstance().addTask(new Runnable() {
 +            @Override
 +            public void run() {
 +                if (finished.get()) {
-+                    return; // 已经收尾，不再排
++                    return; // already finished, do not queue again
 +                }
 +                if (pending.get() > 0 && System.nanoTime() < deadline) {
-+                    RegionizedServer.getInstance().addTask(this); // 下一 tick 再看
++                    RegionizedServer.getInstance().addTask(this); // check again next tick
 +                    return;
 +                }
 +                RegionizedServer.getInstance().addTask(() -> finish(source, worlds, flush, finished));
@@ -154,16 +154,16 @@ index 299991905c24a7018f8ac60d0c16e56fa43cd710..e39db414092aeb253fb8fe5a4e4a01df
 +        });
 +    }
 +
-+    /** 收尾（全局线程）：刷盘、存玩家数据、存 level.dat，最后把结果回给执行者。 */
++    /** Finish (global thread): flush, save player data, save level.dat, then report the result to the sender. */
 +    private static void finish(final CommandSourceStack source, final List<ServerLevel> worlds, final boolean flush,
 +                               final AtomicBoolean finished) {
 +        if (!finished.compareAndSet(false, true)) {
-+            return; // 只跑一次
++            return; // run only once
 +        }
 +
 +        boolean ok = true;
 +
-+        // 1) 把区域文件 I/O 刷到磁盘（flush 版会额外等待 region 文件句柄写完）
++        // 1) Flush region file I/O to disk (the flush variant additionally waits for region file handles to be written)
 +        for (final ServerLevel world : worlds) {
 +            try {
 +                MoonriseRegionFileIO.flush(world);
@@ -172,31 +172,31 @@ index 299991905c24a7018f8ac60d0c16e56fa43cd710..e39db414092aeb253fb8fe5a4e4a01df
 +                }
 +            } catch (final IOException ex) {
 +                ok = false;
-+                MinecraftServer.LOGGER.error("[YTFolia] save-all 刷盘失败（世界 "
-+                    + world.getWorld().getName() + "）", ex);
++                MinecraftServer.LOGGER.error("[YTFolia] save-all flush failed (world "
++                    + world.getWorld().getName() + ")", ex);
 +            } catch (final Throwable thr) {
 +                ok = false;
-+                MinecraftServer.LOGGER.error("[YTFolia] save-all 刷盘异常（世界 "
-+                    + world.getWorld().getName() + "）", thr);
++                MinecraftServer.LOGGER.error("[YTFolia] save-all flush threw an exception (world "
++                    + world.getWorld().getName() + ")", thr);
 +            }
 +        }
 +
-+        // 2) 玩家数据：全局线程上 isTickThreadFor(player) 对在线玩家返回 true，所以能逐个存下来
++        // 2) Player data: on the global thread isTickThreadFor(player) returns true for online players, so each one can be saved
 +        try {
 +            source.getServer().getPlayerList().saveAll();
 +        } catch (final Throwable thr) {
 +            ok = false;
-+            MinecraftServer.LOGGER.error("[YTFolia] save-all 保存玩家数据失败", thr);
++            MinecraftServer.LOGGER.error("[YTFolia] save-all failed to save player data", thr);
 +        }
 +
-+        // 3) level.dat / 数据仓库
++        // 3) level.dat / data storage
 +        for (final ServerLevel world : worlds) {
 +            try {
 +                world.saveLevelData(false);
 +            } catch (final Throwable thr) {
 +                ok = false;
-+                MinecraftServer.LOGGER.error("[YTFolia] save-all 保存世界数据失败（世界 "
-+                    + world.getWorld().getName() + "）", thr);
++                MinecraftServer.LOGGER.error("[YTFolia] save-all failed to save world data (world "
++                    + world.getWorld().getName() + ")", thr);
 +            }
 +        }
 +
@@ -207,7 +207,7 @@ index 299991905c24a7018f8ac60d0c16e56fa43cd710..e39db414092aeb253fb8fe5a4e4a01df
 +        }
 +    }
 +
-+    /** 回显：玩家要在自己的区域线程上收消息，控制台随便。 */
++    /** Output: players must receive the message on their own region thread; the console can receive it anywhere. */
 +    private static void reply(final CommandSourceStack source, final boolean success) {
 +        final Runnable send = () -> {
 +            if (success) {

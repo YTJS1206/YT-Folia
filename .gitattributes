@@ -10,3 +10,6 @@
 # Binary files should be left untouched
 *.jar           binary
 
+
+# Patches must stay LF so paperweight can apply them on any platform
+*.patch         text eol=lf

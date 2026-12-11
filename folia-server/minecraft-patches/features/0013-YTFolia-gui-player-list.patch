@@ -21,8 +21,8 @@ index 79518cbca7760f710130509d93d27fb017d67159..e002c8c9db7f36c43cfe82fe78ea4b82
  
      private JComponent buildPlayerPanel() {
 -        JList<?> playerList = new PlayerListComponent(this.server);
-+        PlayerListComponent playerList = new PlayerListComponent(this.server); // YTFolia - 需要具体类型才能在关窗时停掉刷新定时器
-+        this.finalizers.add(playerList::close); // YTFolia - 该面板在 Folia 上由 Swing 定时器刷新
++        PlayerListComponent playerList = new PlayerListComponent(this.server); // YTFolia - concrete type needed to stop the refresh timer when the window closes
++        this.finalizers.add(playerList::close); // YTFolia - this panel is refreshed by a Swing timer on Folia
          JScrollPane scrollPane = new JScrollPane(playerList, ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
          scrollPane.setBorder(new TitledBorder(new EtchedBorder(), "Players"));
          return scrollPane;
@@ -40,15 +40,15 @@ index 37c9f983ae89c497f44a1b7967d741abf909e0a0..ab49d407c0a55e8aeb7962b886072238
  public class PlayerListComponent extends JList<String> {
      private final MinecraftServer server;
 -    private int tickCount;
-+    private final Timer timer; // YTFolia - Folia 上 tickables 永远不会被排空，改用独立 Swing 定时器刷新
++    private final Timer timer; // YTFolia - tickables are never drained on Folia, so use a standalone Swing timer instead
  
      public PlayerListComponent(final MinecraftServer server) {
          this.server = server;
 -        server.addTickable(this::tick);
-+        // YTFolia start - 原版写法 server.addTickable(this::tick) 在 Folia 上永远不会被调用
-+        // （MinecraftServer#tick 中排空 tickables 的循环被 if (false) 关掉），导致 GUI 的 Players 面板永远为空。
-+        // 这里与 StatsComponent 一致，改用 Swing 定时器：回调运行在 EDT 上，因此 setListData 是线程安全的。
-+        this.timer = new Timer(1000, actionEvent -> this.tick()); // 原版为每 20 tick 刷新一次，等价 1000 毫秒
++        // YTFolia start - vanilla writes server.addTickable(this::tick), which is never called on Folia
++        // (the tickable draining loop in MinecraftServer#tick is disabled by if (false)), so the GUI Players panel is always empty.
++        // Mirror StatsComponent here and use a Swing timer: the callback runs on the EDT, so setListData is thread-safe.
++        this.timer = new Timer(1000, actionEvent -> this.tick()); // vanilla refreshes every 20 ticks, i.e. 1000 ms
 +        this.timer.start();
 +        // YTFolia end
      }
@@ -56,7 +56,7 @@ index 37c9f983ae89c497f44a1b7967d741abf909e0a0..ab49d407c0a55e8aeb7962b886072238
      public void tick() {
 -        if (this.tickCount++ % 20 == 0) {
 -            Vector<String> players = new Vector<>();
-+        // YTFolia start - getPlayers() 返回的是活列表，玩家可能在其它区域线程上线/下线，取快照失败就跳过这一轮
++        // YTFolia start - getPlayers() returns a live list and players may join/leave on other region threads, so skip this round if the snapshot fails
 +        Vector<String> players = new Vector<>();
  
 +        try {
@@ -73,7 +73,7 @@ index 37c9f983ae89c497f44a1b7967d741abf909e0a0..ab49d407c0a55e8aeb7962b886072238
 +        // YTFolia end
 +    }
 +
-+    // YTFolia start - 关闭窗口时停掉定时器
++    // YTFolia start - stop the timer when the window is closed
 +    public void close() {
 +        this.timer.stop();
      }
