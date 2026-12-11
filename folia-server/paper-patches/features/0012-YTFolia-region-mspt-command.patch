@@ -11,7 +11,7 @@ index 3deca0b..2b029a7 100644
          COMMANDS.put("mspt", new MSPTCommand("mspt"));
          COMMANDS.put("tps", new io.papermc.paper.threadedregions.commands.CommandServerHealth()); // Folia - region threading
          COMMANDS.put("profiler", new io.papermc.paper.threadedregions.commands.CommandProfiler()); // Folia - region threading - profiler
-+        COMMANDS.put("regionmspt", new io.papermc.paper.threadedregions.commands.CommandRegionMspt()); // YTFolia - 显示玩家所在区域的 MSPT
++        COMMANDS.put("regionmspt", new io.papermc.paper.threadedregions.commands.CommandRegionMspt()); // YTFolia - show the MSPT of the region the player is in
  
          COMMANDS.forEach((s, command) -> {
              server.server.getCommandMap().register(s, "Paper", command);
@@ -24,26 +24,26 @@ index 38ddc32..ed7de38 100644
      public static String windowTitle = null;
  
 +    /**
-+     * YTFolia - /regionmspt 的动作栏刷新间隔（tick）。
-+     * 由 YTFolia.properties 里的 region-mspt-refresh-ticks 控制，默认 10（0.5 秒）。
++     * YTFolia - action bar refresh interval for /regionmspt (in ticks).
++     * Controlled by region-mspt-refresh-ticks in YTFolia.properties, defaults to 10 (0.5 seconds).
 +     */
 +    public static int regionMsptRefreshTicks = 10;
 +
 +    /**
-+     * YTFolia - /regionmspt 要不要顺带把区域边界画出来（金色粒子，效果类似 F3+G 的区块边界）。
-+     * 由 YTFolia.properties 里的 region-mspt-show-border 控制，默认 true。
++     * YTFolia - whether /regionmspt also draws the region border (gold particles, similar to the F3+G chunk border).
++     * Controlled by region-mspt-show-border in YTFolia.properties, defaults to true.
 +     */
 +    public static boolean regionMsptShowBorder = true;
 +
 +    /**
-+     * YTFolia - 区域边界只画玩家周围多少格以内（区域可能很大，全画会发太多包）。
-+     * 由 YTFolia.properties 里的 region-mspt-border-radius 控制，默认 48。
++     * YTFolia - how many blocks around the player the region border is drawn (a region can be large, drawing all of it would send too many packets).
++     * Controlled by region-mspt-border-radius in YTFolia.properties, defaults to 48.
 +     */
 +    public static int regionMsptBorderRadius = 48;
 +
      /**
-      * YTFolia - 读取服务端根目录的 YTFolia.properties。
-      * 文件不存在时，从 jar 内置资源释放一份带完整中文注释的默认配置。
+      * YTFolia - Load YTFolia.properties from the server root directory.
+      * If the file does not exist, extract the default configuration with full comments from the bundled jar resource.
 @@ -63,11 +81,28 @@ public class CraftPlayerProfile implements PlayerProfile, SharedPlayerProfile {
              allowNonAsciiNames = Boolean.parseBoolean(properties.getProperty("allow-non-ascii-names", "false").trim());
              final String title = properties.getProperty("window-title", "ytfolia").trim();
@@ -59,41 +59,41 @@ index 38ddc32..ed7de38 100644
 +            } catch (final NumberFormatException ex) {
 +                regionMsptBorderRadius = 48;
 +            }
-             org.bukkit.Bukkit.getLogger().info("[YTFolia] \u4e2d\u6587\u540d\u652f\u6301 allow-non-ascii-names = " + allowNonAsciiNames);
-             org.bukkit.Bukkit.getLogger().info("[YTFolia] \u7a97\u53e3\u6807\u9898 window-title = " + (windowTitle == null ? "(\u539f\u7248)" : windowTitle));
-+            org.bukkit.Bukkit.getLogger().info("[YTFolia] /regionmspt \u5237\u65b0\u95f4\u9694 region-mspt-refresh-ticks = " + regionMsptRefreshTicks);
-+            org.bukkit.Bukkit.getLogger().info("[YTFolia] /regionmspt \u533a\u57df\u8fb9\u754c region-mspt-show-border = " + regionMsptShowBorder
-+                + "\uff0c\u534a\u5f84 region-mspt-border-radius = " + regionMsptBorderRadius);
+             org.bukkit.Bukkit.getLogger().info("[YTFolia] non-ASCII name support: allow-non-ascii-names = " + allowNonAsciiNames);
+             org.bukkit.Bukkit.getLogger().info("[YTFolia] window title: window-title = " + (windowTitle == null ? "(vanilla)" : windowTitle));
++            org.bukkit.Bukkit.getLogger().info("[YTFolia] /regionmspt refresh interval region-mspt-refresh-ticks = " + regionMsptRefreshTicks);
++            org.bukkit.Bukkit.getLogger().info("[YTFolia] /regionmspt region border region-mspt-show-border = " + regionMsptShowBorder
++                + ", radius region-mspt-border-radius = " + regionMsptBorderRadius);
          } catch (final Exception ex) {
              allowNonAsciiNames = false;
              windowTitle = null;
 +            regionMsptRefreshTicks = 10;
 +            regionMsptShowBorder = true;
 +            regionMsptBorderRadius = 48;
-             org.bukkit.Bukkit.getLogger().warning("[YTFolia] \u8bfb\u53d6 YTFolia.properties \u5931\u8d25\uff0c\u4e2d\u6587\u540d\u652f\u6301\u5df2\u5173\u95ed\uff1a" + ex);
+             org.bukkit.Bukkit.getLogger().warning("[YTFolia] failed to read YTFolia.properties: " + ex);
          }
      }
 @@ -158,6 +193,25 @@ public class CraftPlayerProfile implements PlayerProfile, SharedPlayerProfile {
-             "# \u4fee\u6539\u540e\u91cd\u542f\u670d\u52a1\u5668\u751f\u6548\u3002\n",
+             "# Restart the server for this change to take effect.\n",
              "window-title=ytfolia\n",
              "\n",
 +            "# -------------------------------------------------------------------\n",
-+            "# /regionmspt \u7684\u5237\u65b0\u95f4\u9694\uff08tick\uff09\n",
++            "# /regionmspt refresh interval (ticks)\n",
 +            "# -------------------------------------------------------------------\n",
-+            "# \u8bf4\u660e\uff1a\n",
-+            "#   Folia \u6bcf\u4e2a\u533a\u57df\u72ec\u7acb tick\uff0cMSPT \u5404\u4e0d\u76f8\u540c\u3002\n",
-+            "#   /regionmspt \u4f1a\u5728\u52a8\u4f5c\u680f\u4e0a\u663e\u793a\u73a9\u5bb6\u6240\u5728\u533a\u57df\u7684\n",
-+            "#   MSPT / TPS / \u8d1f\u8f7d / \u533a\u5757\u6570 / \u73a9\u5bb6\u6570 / \u5b9e\u4f53\u6570\u3002\n",
-+            "#   \u672c\u9879\u51b3\u5b9a\u591a\u4e45\u5237\u65b0\u4e00\u6b21\uff1a10 = 0.5 \u79d2\uff0c20 = 1 \u79d2\u3002\n",
++            "# Description:\n",
++            "#   In Folia every region ticks independently, so MSPT differs from region to region.\n",
++            "#   /regionmspt shows the following for the player's region on the action bar:\n",
++            "#   MSPT / TPS / load / chunk count / player count / entity count.\n",
++            "#   This option sets how often it refreshes: 10 = 0.5 seconds, 20 = 1 second.\n",
 +            "#\n",
-+            "# \u53ef\u9009\u503c\uff1a\u6b63\u6574\u6570\uff0c\u6700\u5c0f 1\uff08\u5373\u6bcf tick \u5237\u65b0\uff0c\u4e0d\u5efa\u8bae\uff09\n",
-+            "# \u9ed8\u8ba4\u503c\uff1a10\n",
++            "# Allowed values: positive integer, minimum 1 (refresh every tick, not recommended)\n",
++            "# Default: 10\n",
 +            "#\n",
-+            "# \u6ce8\u610f\uff1a\n",
-+            "#   1. \u53ea\u5728\u6709\u4eba\u7528 /regionmspt \u6253\u5f00\u663e\u793a\u65f6\u624d\u4f1a\u8bfb\u6570\u636e\uff0c\u6ca1\u4eba\u5f00\u5c31\u4e0d\u5360\u6027\u80fd\u3002\n",
-+            "#   2. \u6253\u5f00\u72b6\u6001\u53ea\u8bb0\u5728\u5185\u5b58\u91cc\uff0c\u91cd\u542f\u670d\u52a1\u5668\u540e\u9700\u8981\u91cd\u65b0\u5f00\u3002\n",
++            "# Notes:\n",
++            "#   1. Data is only read while someone has the display enabled via /regionmspt, so an idle server pays nothing.\n",
++            "#   2. The enabled state is kept in memory only and must be re-enabled after a server restart.\n",
 +            "#\n",
-+            "# \u4fee\u6539\u540e\u91cd\u542f\u670d\u52a1\u5668\u751f\u6548\u3002\n",
++            "# Restart the server for this change to take effect.\n",
 +            "region-mspt-refresh-ticks=10\n",
 +            "\n",
          };
@@ -104,63 +104,63 @@ index 32941df..c69b6b1 100644
 --- a/src/main/resources/YTFolia.properties
 +++ b/src/main/resources/YTFolia.properties
 @@ -54,3 +54,60 @@ allow-non-ascii-names=false
- # 修改后重启服务器生效。
+ # Restart the server for this change to take effect.
  window-title=ytfolia
  
 +# -------------------------------------------------------------------
-+# /regionmspt 的刷新间隔（tick）
++# /regionmspt refresh interval (ticks)
 +# -------------------------------------------------------------------
-+# 说明：
-+#   Folia 是区域化多线程：每个区域（Region）由自己的线程 tick，
-+#   各区域的 MSPT 完全不同，所以看全服平均的 /mspt、/tps 意义不大，
-+#   想知道自己脚下这块地方卡不卡，要看「所在区域」的数字。
++# Description:
++#   Folia is regionised multithreading: every region is ticked by its own thread,
++#   so MSPT differs completely between regions, which makes the server-wide average /mspt and /tps of little use.
++#   To know whether the spot under your feet is lagging, look at the numbers of the region you are in.
 +#
-+#   /regionmspt 会在动作栏（准星上方、物品栏正上方那一行）显示玩家所在区域的：
-+#     MSPT、TPS、负载(% util)、区域编号与中心坐标、区块数、玩家数、实体数
++#   /regionmspt shows the following for the player's region on the action bar (the line above the crosshair and above the hotbar):
++#     MSPT, TPS, load (% util), region id and center coordinates, chunk count, player count, entity count
 +#
-+#   同时会用粒子在玩家周围「画」出这个区域的边界线（金色），
-+#   效果类似 F3+G 看到的区块边界 —— 但画的是「区域」的边界：
-+#   走两步就能看清自己现在站在哪个区域的哪一边。脚下自己站的区块另用青色描一圈。
++#   It also draws this region's border line (gold) around the player with particles,
++#   similar to the chunk border seen with F3+G -- but it draws the region border:
++#   walk a couple of blocks and you can clearly tell which side of which region you are on. The chunk under your feet is outlined separately in cyan.
 +#
-+#   命令用法：
-+#     /regionmspt              开关自己的显示
-+#     /regionmspt <玩家名>      开关别人的显示（需要权限 ytfolia.command.regionmspt.others）
++#   Command usage:
++#     /regionmspt              toggle your own display
++#     /regionmspt <player>     toggle another player's display (requires permission ytfolia.command.regionmspt.others)
 +#
-+#   （命令默认只给 OP 用；想放开给普通玩家，用权限插件给
-+#     ytfolia.command.regionmspt 权限即可。）
++#   (The command is OP-only by default; to open it to regular players, grant the
++#    ytfolia.command.regionmspt permission with a permissions plugin.)
 +#
-+# 本项决定动作栏多久刷新一次：
-+#   10 = 0.5 秒（默认，推荐）
-+#   20 = 1 秒
-+#   1  = 每 tick 都刷（没必要，还费性能）
++# This option sets how often the action bar refreshes:
++#   10 = 0.5 seconds (default, recommended)
++#   20 = 1 second
++#   1  = refresh every tick (unnecessary, and wastes performance)
 +#
-+# 可选值：正整数，最小 1
-+# 默认值：10
++# Allowed values: positive integer, minimum 1
++# Default: 10
 +#
-+# 注意：
-+#   1. 只有有人用 /regionmspt 打开显示时才会去读区域数据，没人开就零开销。
-+#   2. 「打开状态」只记在内存里，重启服务器后需要重新开一次。
++# Notes:
++#   1. Region data is only read while someone has the display enabled via /regionmspt, so it costs nothing otherwise.
++#   2. The enabled state is kept in memory only and must be re-enabled after a server restart.
 +#
-+# 修改后重启服务器生效。
++# Restart the server for this change to take effect.
 +region-mspt-refresh-ticks=10
 +
 +# -------------------------------------------------------------------
-+# /regionmspt 要不要画区域边界（粒子）
++# Whether /regionmspt draws the region border (particles)
 +# -------------------------------------------------------------------
-+# true（默认）  = 打开 /regionmspt 时，同时用金色粒子画出区域边界
-+# false         = 只显示动作栏文字，不画边界
++# true (default)  = while /regionmspt is on, also draw the region border with gold particles
++# false           = show the action bar text only, no border
 +#
-+# 不想让粒子影响观感/性能就改成 false。
++# Set this to false if you do not want the particles to affect looks or performance.
 +region-mspt-show-border=true
 +
 +# -------------------------------------------------------------------
-+# 区域边界只画玩家周围多少格以内
++# How many blocks around the player the region border is drawn
 +# -------------------------------------------------------------------
-+# 区域可能非常大（几十上百个区块），全画出来要发很多粒子包也没必要，
-+# 所以只画玩家周围这个半径以内的边界；走两步就会重新画到新的位置。
++# A region can be very large (dozens to hundreds of chunks), and drawing all of it would send too many particle packets,
++# so only the border within this radius around the player is drawn; walk a couple of blocks and it is redrawn at the new position.
 +#
-+# 可选值：8 ~ 128（超出范围会被夹到这个区间）
-+# 默认值：48
-+# 建议：48（默认）看得比较舒服；嫌密就调小到 32，想看得更远就调大到 64/96。
++# Allowed values: 8 ~ 128 (values outside this range are clamped to it)
++# Default: 48
++# Recommended: 48 (default) looks comfortable; lower it to 32 if it is too dense, raise it to 64/96 to see farther.
 +region-mspt-border-radius=48
 +

@@ -1,0 +1,153 @@
+From: YTFolia <ytsj1206@users.noreply.github.com>
+Subject: [PATCH] YTFolia: redstone machine support (vanilla piston timing + cross-region block update forwarding)
+
+Folia disabled two things for thread safety, which breaks some redstone machines:
+  1) block updates that land in another region are silently dropped (patch 0004)
+  2) the "moving block" of pistons uses the region's own redstoneGameTime instead of the vanilla world time
+
+Whether to restore them is decided by the switches in YTFolia.properties (redstone-machines-enabled and its sub-options):
+    bedrock breaker / headless piston -> pistons use the vanilla gameTime
+    carpet duplicator -> cross-region block updates are forwarded to the target region instead of being dropped
+
+When the master switch is off, the behavior is exactly the same as stock Folia.
+diff --git a/net/minecraft/world/level/block/piston/PistonBaseBlock.java b/net/minecraft/world/level/block/piston/PistonBaseBlock.java
+--- a/net/minecraft/world/level/block/piston/PistonBaseBlock.java
++++ b/net/minecraft/world/level/block/piston/PistonBaseBlock.java
+@@ -117,7 +117,7 @@ public class PistonBaseBlock extends DirectionalBlock {
+                 && pistonMovingBlockEntity.isExtending()
+                 && (
+                     pistonMovingBlockEntity.getProgress(0.0F) < 0.5F
+-                        || level.getRedstoneGameTime() == pistonMovingBlockEntity.getLastTicked() // Folia - region threading
++                        || (io.papermc.paper.configuration.YTFoliaRedstone.PISTON_VANILLA_TIMING ? level.getGameTime() : level.getRedstoneGameTime()) == pistonMovingBlockEntity.getLastTicked() // YTFolia - redstone machines: bedrock breaker/headless piston need vanilla timing
+                         || ((ServerLevel)level).isHandlingTick()
+                 )) {
+                 i = 2;
+diff --git a/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java b/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java
+--- a/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java
++++ b/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java
+@@ -52,7 +52,7 @@ public class PistonMovingBlockEntity extends BlockEntity {
+     public void updateTicks(long fromTickOffset, long fromRedstoneTimeOffset) {
+         super.updateTicks(fromTickOffset, fromRedstoneTimeOffset);
+         if (this.lastTicked != Long.MIN_VALUE) {
+-            this.lastTicked += fromRedstoneTimeOffset;
++            this.lastTicked += io.papermc.paper.configuration.YTFoliaRedstone.PISTON_VANILLA_TIMING ? fromTickOffset : fromRedstoneTimeOffset; // YTFolia - redstone machines: follow the clock used above
+         }
+     }
+     // Folia end - region threading
+@@ -312,7 +312,7 @@ public class PistonMovingBlockEntity extends BlockEntity {
+     }
+ 
+     public static void tick(Level level, BlockPos pos, BlockState state, PistonMovingBlockEntity blockEntity) {
+-        blockEntity.lastTicked = level.getRedstoneGameTime(); // Folia - region threading
++        blockEntity.lastTicked = io.papermc.paper.configuration.YTFoliaRedstone.PISTON_VANILLA_TIMING ? level.getGameTime() : level.getRedstoneGameTime(); // YTFolia - redstone machines: bedrock breaker/headless piston need vanilla timing
+         blockEntity.progressO = blockEntity.progress;
+         if (blockEntity.progressO >= 1.0F) {
+             if (level.isClientSide() && blockEntity.deathTicks < 5) {
+diff --git a/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java b/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
+--- a/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
++++ b/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
+@@ -148,6 +148,17 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+             }
+ 
+             NeighborUpdater.executeUpdate(level, blockState, blockPos, this.sourceBlock, orientation, false, this.sourcePos); // Paper - Add source block to BlockPhysicsEvent
++            } else { // YTFolia - redstone machines: forward to the target region when cross-region
++            io.papermc.paper.threadedregions.YTFoliaRedstoneForwarder.forwardIfNeeded(level, blockPos, () -> {
++                BlockState forwardedState = level.getBlockState(blockPos);
++                Orientation forwardedOrientation = null;
++                if (level.enabledFeatures().contains(FeatureFlags.REDSTONE_EXPERIMENTS)) {
++                    forwardedOrientation = ExperimentalRedstoneUtils.initialOrientation(
++                        level, this.skipDirection == null ? null : this.skipDirection.getOpposite(), null
++                    ).withFront(direction);
++                }
++                NeighborUpdater.executeUpdate(level, forwardedState, blockPos, this.sourceBlock, forwardedOrientation, false, this.sourcePos);
++            });
+             } // Folia - block updates in unloaded chunks
+             if (this.idx < NeighborUpdater.UPDATE_ORDER.length && NeighborUpdater.UPDATE_ORDER[this.idx] == this.skipDirection) {
+                 this.idx++;
+@@ -179,6 +190,8 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+         public boolean runNext(Level level) {
+             if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, this.pos, 16) && level.getChunkIfLoaded(this.pos) != null) { // Folia - block updates in unloaded chunks
+             NeighborUpdater.executeShapeUpdate(level, this.direction, this.pos, this.neighborPos, this.neighborState, this.updateFlags, this.updateLimit);
++            } else { // YTFolia - redstone machines: forward to the target region when cross-region instead of dropping it
++            io.papermc.paper.threadedregions.YTFoliaRedstoneForwarder.forwardIfNeeded(level, this.pos, () -> NeighborUpdater.executeShapeUpdate(level, this.direction, this.pos, this.neighborPos, this.neighborState, this.updateFlags, this.updateLimit));
+             } // Folia - block updates in unloaded chunks
+             return false;
+         }
+@@ -194,6 +207,10 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+         public boolean runNext(Level level) {
+             BlockState blockState = !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, this.pos, 16) ? null : level.getBlockStateIfLoaded(this.pos); // Folia - block updates in unloaded chunks
+             if (blockState != null) NeighborUpdater.executeUpdate(level, blockState, this.pos, this.block, this.orientation, false);
++            else io.papermc.paper.threadedregions.YTFoliaRedstoneForwarder.forwardIfNeeded(level, this.pos, () -> { // YTFolia - redstone machines: cross-region forwarding
++                BlockState forwarded = level.getBlockStateIfLoaded(this.pos);
++                if (forwarded != null) NeighborUpdater.executeUpdate(level, forwarded, this.pos, this.block, this.orientation, false);
++            });
+             return false;
+         }
+ 
+diff --git a/io/papermc/paper/threadedregions/YTFoliaRedstoneForwarder.java b/io/papermc/paper/threadedregions/YTFoliaRedstoneForwarder.java
+new file mode 100644
+--- /dev/null
++++ b/io/papermc/paper/threadedregions/YTFoliaRedstoneForwarder.java
+@@ -0,0 +1,62 @@
++package io.papermc.paper.threadedregions;
++
++import ca.spottedleaf.moonrise.common.util.TickThread;
++import io.papermc.paper.configuration.YTFoliaRedstone;
++import net.minecraft.core.BlockPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.level.Level;
++
++/**
++ * YT: forward "cross-region" block updates to the region thread that owns the target block, instead of dropping them like stock Folia does.
++ *
++ * <p>Folia patch 0004 silently skips every block update that lands in another region, to prevent thread check failures.
++ * The result is that redstone wire, pistons and carpet support-loss logic stop working as soon as they cross a region border.
++ *
++ * <p>This patch changes that: if the update belongs to another region but the chunk is loaded, a task is queued on the target region, which is equivalent to "taking effect a little later".
++ * This path is only taken when the matching redstone machine switch is enabled in YTFolia.properties.
++ *
++ * <p>A ThreadLocal depth counter prevents two regions from forwarding updates back and forth in an endless loop.
++ */
++public final class YTFoliaRedstoneForwarder {
++
++    private static final ThreadLocal<Integer> DEPTH = ThreadLocal.withInitial(() -> 0);
++
++    private YTFoliaRedstoneForwarder() {
++    }
++
++    /**
++     * If forwarding is needed, queue a task and return true (the caller should skip local execution).
++     *
++     * @param level the world
++     * @param pos   the target block position
++     * @param task  the action to run, executed on the target region thread
++     */
++    public static boolean forwardIfNeeded(final Level level, final BlockPos pos, final Runnable task) {
++        if (!YTFoliaRedstone.CROSS_REGION_UPDATES) {
++            return false;
++        }
++        if (!(level instanceof final ServerLevel serverLevel)) {
++            return false;
++        }
++        if (TickThread.isTickThreadFor(level, pos, 16)) {
++            return false; // same region, execute synchronously as usual
++        }
++        if (DEPTH.get() > 0) {
++            return false; // already a forwarded update, do not forward again to avoid bouncing back and forth
++        }
++        if (serverLevel.getChunkIfLoaded(pos) == null) {
++            return false; // chunk not loaded, keep Folia's drop behavior
++        }
++        RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
++            serverLevel, pos.getX() >> 4, pos.getZ() >> 4, () -> {
++                DEPTH.set(DEPTH.get() + 1);
++                try {
++                    task.run();
++                } finally {
++                    DEPTH.set(DEPTH.get() - 1);
++                }
++            }
++        );
++        return true;
++    }
++}

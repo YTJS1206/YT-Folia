@@ -1,0 +1,142 @@
+From: YTFolia <ytsj1206@users.noreply.github.com>
+Subject: [PATCH] YTFolia: redstone machine switches (config entries + reader class)
+
+Add redstone machine switches to YTFolia.properties, off by default, matching vanilla Folia behavior:
+  redstone-machines-enabled            master switch
+  redstone-machine-carpet-duplicator   carpet duplicator
+  redstone-machine-bedrock-breaking    bedrock breaker
+  redstone-machine-headless-piston     headless piston
+
+Add YTFoliaRedstone to read these switches, queried by piston and block update code.
+diff --git a/src/main/java/io/papermc/paper/configuration/YTFoliaRedstone.java b/src/main/java/io/papermc/paper/configuration/YTFoliaRedstone.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/io/papermc/paper/configuration/YTFoliaRedstone.java
+@@ -0,0 +1,77 @@
++package io.papermc.paper.configuration;
++
++import java.io.File;
++import java.io.Reader;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.util.Properties;
++
++/**
++ * YT: redstone machine support switches.
++ *
++ * <p>Read from YTFolia.properties in the server root directory, only once on first reference.
++ * When the master switch is off, all behavior stays as in vanilla Folia.
++ */
++public final class YTFoliaRedstone {
++
++    private YTFoliaRedstone() {
++    }
++
++    /** Master switch. */
++    public static final boolean ENABLED;
++
++    /** Carpet duplicator. */
++    public static final boolean CARPET_DUPLICATOR;
++
++    /** Bedrock breaker. */
++    public static final boolean BEDROCK_BREAKING;
++
++    /** Headless piston. */
++    public static final boolean HEADLESS_PISTON;
++
++    /**
++     * Whether cross-region block updates are forwarded to the target region.
++     * The carpet duplicator relies on block updates (a carpet losing support must drop); vanilla Folia discards cross-region ones.
++     */
++    public static final boolean CROSS_REGION_UPDATES;
++
++    /**
++     * Whether pistons use vanilla gameTime semantics.
++     * Folia replaces the piston's lastTicked with the region's own redstoneGameTime,
++     * so mechanics that rely on "moving piston" checks, such as bedrock breaking and headless pistons, break.
++     */
++    public static final boolean PISTON_VANILLA_TIMING;
++
++    static {
++        boolean enabled = false;
++        boolean carpet = true;
++        boolean bedrock = true;
++        boolean headless = true;
++        try {
++            final File file = new File(System.getProperty("user.dir"), "YTFolia.properties");
++            if (file.isFile()) {
++                final Properties properties = new Properties();
++                try (final Reader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
++                    properties.load(reader);
++                }
++                enabled = bool(properties, "redstone-machines-enabled", false);
++                carpet = bool(properties, "redstone-machine-carpet-duplicator", true);
++                bedrock = bool(properties, "redstone-machine-bedrock-breaking", true);
++                headless = bool(properties, "redstone-machine-headless-piston", true);
++            }
++        } catch (final Throwable ignored) {
++            // On read failure treat everything as off, keep vanilla Folia behavior, never affect startup
++        }
++        ENABLED = enabled;
++        CARPET_DUPLICATOR = enabled && carpet;
++        BEDROCK_BREAKING = enabled && bedrock;
++        HEADLESS_PISTON = enabled && headless;
++        CROSS_REGION_UPDATES = CARPET_DUPLICATOR;
++        PISTON_VANILLA_TIMING = BEDROCK_BREAKING || HEADLESS_PISTON;
++    }
++
++    private static boolean bool(final Properties properties, final String key, final boolean fallback) {
++        final String raw = properties.getProperty(key);
++        return raw == null ? fallback : Boolean.parseBoolean(raw.trim());
++    }
++}
+
+diff --git a/src/main/resources/YTFolia.properties b/src/main/resources/YTFolia.properties
+--- a/src/main/resources/YTFolia.properties
++++ b/src/main/resources/YTFolia.properties
+@@ -75,3 +75,45 @@ window-title=ytfolia
+ #     - the /regionmspt command still exists and shows this data on the action bar
+ #     - the region-mspt-* options above control its refresh rate and border drawing
+ #     - the read-only API is only needed by plugins that render the numbers themselves
++
++# -------------------------------------------------------------------
++# Redstone machine support
++# -------------------------------------------------------------------
++# Notes:
++#   Folia ticks each region on its own thread; to keep threads from going wrong it disables a lot:
++#     · block updates landing in another region are simply discarded (redstone, pistons, blocks losing support and dropping, etc.)
++#     · for pistons, "moving blocks" uses the region's own timer, not the vanilla world time
++#   These two points break some redstone machines; typical symptoms:
++#     · carpet duplicator: the piston pushes the carpet, but the carpet does not drop
++#     · bedrock breaker: the process breaks halfway
++#     · headless piston: the piston head cannot be stuck out
++#
++#   The switches below restore these behaviors to vanilla on demand. When the master switch is off, the server
++#   stays exactly as vanilla Folia, with the lowest cost.
++#
++# Cost:
++#   When enabled, cross-region block updates must be scheduled onto the other region, which adds one scheduling cost,
++#   and in extreme cases cross-region redstone takes effect 1 tick later than vanilla. The more fragmented the regions, the more noticeable.
++#   It is recommended to enable only the machines you actually use, not all of them.
++#
++# Restart the server for this change to take effect.
++# -------------------------------------------------------------------
++
++# Redstone machines master switch
++#   false = exactly as vanilla Folia (default, lowest cost)
++#   true  = the per-machine switches below take effect
++redstone-machines-enabled=false
++
++# Carpet duplicator
++#   How it works: a carpet pushed to a position without support must drop, which relies on block updates.
++#   When enabled, cross-region block updates are forwarded to the target region instead of being discarded.
++redstone-machine-carpet-duplicator=true
++
++# Bedrock breaker
++#   How it works: relies on the "moving piston" check and precise block update timing.
++#   When enabled, pistons use vanilla world time again, matching singleplayer/Paper.
++redstone-machine-bedrock-breaking=true
++
++# Headless piston
++#   How it works: same as the bedrock breaker, relying on the state check between piston head and piston base.
++redstone-machine-headless-piston=true

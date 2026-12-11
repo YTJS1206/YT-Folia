@@ -1,0 +1,31 @@
+From: YTFolia <ytsj1206@users.noreply.github.com>
+Subject: [PATCH] YTFolia: restore command block execution
+
+Folia hardcodes the following line at the beginning of BaseCommandBlock.performCommand
+
+    if (true) return false; // Folia - region threading
+
+As a result, command blocks (and command block minecarts) never execute any command: the GUI opens, the command can be entered,
+can be saved, but the block never acts, and neither does the minecart.
+
+This patch removes that line and restores the vanilla execution flow.
+
+Safety note: performCommand has only three callers, all of them running on the region thread that owns the
+command block itself, so there is no cross-thread access:
+  - CommandBlock.tick(...)          - block tick, scheduled by the region thread that owns the chunk
+  - CommandBlock.executeChain(...)  - chained block, advances along its facing within the same tick
+  - MinecartCommandBlock.tick(...)  - entity tick, runs on the region thread that owns the entity
+This is the same thread a player's own command runs on, so execution can simply be restored.
+
+diff --git a/net/minecraft/world/level/BaseCommandBlock.java b/net/minecraft/world/level/BaseCommandBlock.java
+--- a/net/minecraft/world/level/BaseCommandBlock.java
++++ b/net/minecraft/world/level/BaseCommandBlock.java
+@@ -91,7 +91,7 @@ public abstract class BaseCommandBlock {
+     }
+ 
+     public boolean performCommand(ServerLevel level) {
+-        if (true) return false; // Folia - region threading
++        // YTFolia - command block unlocked: remove Folia's hard disable and restore the vanilla execution flow (all callers are on this region's thread)
+         if (level.getGameTime() == this.lastExecution) {
+             return false;
+         } else if ("Searge".equalsIgnoreCase(this.command)) {

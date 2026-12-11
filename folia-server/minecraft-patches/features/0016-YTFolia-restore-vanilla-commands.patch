@@ -1,0 +1,310 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ytsj <ytsj@localhost>
+Date: Sat, 29 Nov 2026 16:40:00 +0800
+Subject: [PATCH] YTFolia: restore 23 vanilla commands disabled by Folia (including console region dispatch)
+
+Restores registration of bossbar/clone/data/datapack/debug/dialog/function/item/loot/reload/return/schedule/scoreboard/spectate/
+spreadplayers/tag/team/teammsg/test/tick/trigger/waypoint/perf registrations;
+
+When the console runs one of these commands that needs world context, the whole command is dispatched to the region thread containing the command source position,
+avoiding an NPE crash caused by getCurrentWorldData() being null on the global thread (in-game players are already on their own region thread and are unaffected);
+
+Folia also removed a few vanilla implementations; this patch provides fallbacks for them as well:
+  /debug start, /debug stop: changed to clearing the flag + a message (the original stop throws UnsupportedOperationException)
+  /reload: catch the exception and suggest restarting the server (datapack reloading is not available on Folia)
+diff --git a/io/papermc/paper/threadedregions/YTFoliaCommandDispatch.java b/io/papermc/paper/threadedregions/YTFoliaCommandDispatch.java
+new file mode 100644
+--- /dev/null
++++ b/io/papermc/paper/threadedregions/YTFoliaCommandDispatch.java
+@@ -0,0 +1,92 @@
++package io.papermc.paper.threadedregions;
++
++import net.minecraft.commands.CommandSourceStack;
++import net.minecraft.server.level.ServerLevel;
++
++import java.util.Locale;
++import java.util.Set;
++
++/**
++ * YTFolia - when the console runs a vanilla command that "needs world context", dispatch the whole command to the region thread.
++ *
++ * <p>Background: on Folia, console commands run on the global tick thread, where Level#getCurrentWorldData() is null,
++ * so commands that touch blocks/entities, like /clone, /data, /item, /loot and /tag, crash with an NPE (upstream simply commented out their registration).
++ *
++ * <p>Approach: when a player runs a command in-game, it is already on the thread of the region they are in, so there is no problem;
++ * only the console (global thread) case is handled here: re-dispatch the whole command to the region thread containing the "command source position":
++ * the console's command source position is the world spawn point, so the console can normally operate on blocks and entities near spawn (one region, 256x256 blocks by default),
++ * while farther positions are limited by Folia's region isolation and produce a normal error message instead of a crash.
++ *
++ * <p>Global-state commands (scoreboard/team/bossbar/teammsg/datapack/reload/tick/debug/perf and the like) are not included here,
++ * as they do not touch chunks or entities and can keep running on the global thread.
++ */
++public final class YTFoliaCommandDispatch {
++
++    /** Root node names of commands that need world context (chunks/entities). */
++    private static final Set<String> REGION_COMMANDS = Set.of(
++            "clone",         // copy a region of blocks
++            "data",          // block/entity NBT
++            "item",          // block containers/entity inventories
++            "loot",          // loot tables (spawn entities/write into containers)
++            "tag",           // entity tags
++            "spectate",      // spectating (touches player entity state)
++            "spreadplayers", // spread entities
++            "trigger",       // triggers (scoreboard + player)
++            "function",      // run datapack functions (the commands inside need region context)
++            "schedule",      // run a function later
++            "return",        // function return value (follows the function context)
++            "test",          // game test framework (builds structures in the world)
++            "dialog",        // push a dialog to players (touches players)
++            "waypoint"       // waypoints (level-wide data)
++    );
++
++    private YTFoliaCommandDispatch() {
++    }
++
++    /**
++     * Get the root node name of a command (strip the leading / and the namespace prefix).
++     */
++    public static String rootName(final String commandLine) {
++        String cmd = commandLine;
++        int start = 0;
++        while (start < cmd.length() && Character.isWhitespace(cmd.charAt(start))) {
++            start++;
++        }
++        if (start < cmd.length() && cmd.charAt(start) == '/') {
++            start++;
++        }
++        int end = start;
++        while (end < cmd.length() && !Character.isWhitespace(cmd.charAt(end))) {
++            end++;
++        }
++        String root = cmd.substring(start, end).toLowerCase(Locale.ROOT);
++        final int colon = root.indexOf(':');
++        if (colon >= 0) {
++            root = root.substring(colon + 1);
++        }
++        return root;
++    }
++
++    /** Whether this command needs world context (must be dispatched to a region thread on the console). */
++    public static boolean requiresRegion(final String commandLine) {
++        return REGION_COMMANDS.contains(rootName(commandLine));
++    }
++
++    /**
++     * Dispatch the whole command to the region thread containing the command source position.
++     *
++     * @param commands    the command manager (used to re-run the command)
++     * @param source      the command source (console)
++     * @param commandLine the original command text (without the leading /)
++     */
++    public static void dispatchToRegion(final net.minecraft.commands.Commands commands,
++                                        final CommandSourceStack source,
++                                        final String commandLine) {
++        final ServerLevel level = source.getLevel();
++        final int blockX = net.minecraft.util.Mth.floor(source.getPosition().x);
++        final int blockZ = net.minecraft.util.Mth.floor(source.getPosition().z);
++        RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
++                level, blockX >> 4, blockZ >> 4, () -> commands.performPrefixedCommand(source, commandLine)
++        );
++    }
++}
+\ No newline at end of file
+diff --git a/net/minecraft/commands/Commands.java b/net/minecraft/commands/Commands.java
+--- a/net/minecraft/commands/Commands.java
++++ b/net/minecraft/commands/Commands.java
+@@ -196,15 +196,15 @@ public class Commands {
+         AdvancementCommands.register(this.dispatcher);
+         AttributeCommand.register(this.dispatcher, context);
+         ExecuteCommand.register(this.dispatcher, context);
+-        //BossBarCommands.register(this.dispatcher, context); // Folia - region threading - TODO
++        BossBarCommands.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
+         ClearInventoryCommands.register(this.dispatcher, context);
+-        //CloneCommands.register(this.dispatcher, context); // Folia - region threading - TODO
++        CloneCommands.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
+         DamageCommand.register(this.dispatcher, context);
+-        //DataCommands.register(this.dispatcher); // Folia - region threading - TODO
+-        //DataPackCommand.register(this.dispatcher, context); // Folia - region threading - TODO
+-        //DebugCommand.register(this.dispatcher); // Folia - region threading - TODO
++        DataCommands.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
++        DataPackCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
++        DebugCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
+         DefaultGameModeCommands.register(this.dispatcher);
+-        //DialogCommand.register(this.dispatcher, context); // Folia - region threading - TODO
++        DialogCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
+         DifficultyCommand.register(this.dispatcher);
+         EffectCommands.register(this.dispatcher, context);
+         EmoteCommands.register(this.dispatcher);
+@@ -213,52 +213,52 @@ public class Commands {
+         FillCommand.register(this.dispatcher, context);
+         FillBiomeCommand.register(this.dispatcher, context);
+         ForceLoadCommand.register(this.dispatcher);
+-        //FunctionCommand.register(this.dispatcher); // Folia - region threading - TODO
++        FunctionCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
+         GameModeCommand.register(this.dispatcher);
+         GameRuleCommand.register(this.dispatcher, context);
+         GiveCommand.register(this.dispatcher, context);
+         HelpCommand.register(this.dispatcher);
+-        //ItemCommands.register(this.dispatcher, context); // Folia - region threading - TODO later
++        ItemCommands.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
+         KickCommand.register(this.dispatcher);
+         KillCommand.register(this.dispatcher);
+         ListPlayersCommand.register(this.dispatcher);
+         LocateCommand.register(this.dispatcher, context);
+-        //LootCommand.register(this.dispatcher, context); // Folia - region threading - TODO later
++        LootCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
+         MsgCommand.register(this.dispatcher);
+         ParticleCommand.register(this.dispatcher, context);
+         PlaceCommand.register(this.dispatcher);
+         PlaySoundCommand.register(this.dispatcher);
+         RandomCommand.register(this.dispatcher);
+-        //ReloadCommand.register(this.dispatcher); // Folia - region threading
++        ReloadCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
+         RecipeCommand.register(this.dispatcher);
+         FetchProfileCommand.register(this.dispatcher);
+-        //ReturnCommand.register(this.dispatcher); // Folia - region threading
++        ReturnCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
+         RideCommand.register(this.dispatcher);
+         RotateCommand.register(this.dispatcher);
+         SayCommand.register(this.dispatcher);
+-        //ScheduleCommand.register(this.dispatcher); // Folia - region threading
+-        //ScoreboardCommand.register(this.dispatcher, context); // Folia - region threading
++        ScheduleCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
++        ScoreboardCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
+         SeedCommand.register(this.dispatcher, selection != Commands.CommandSelection.INTEGRATED);
+         VersionCommand.register(this.dispatcher, selection != Commands.CommandSelection.INTEGRATED);
+         SetBlockCommand.register(this.dispatcher, context);
+         SetSpawnCommand.register(this.dispatcher);
+         SetWorldSpawnCommand.register(this.dispatcher);
+-        //SpectateCommand.register(this.dispatcher); // Folia - region threading - TODO later
+-        //SpreadPlayersCommand.register(this.dispatcher); // Folia - region threading - TODO later
++        SpectateCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
++        SpreadPlayersCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
+         StopSoundCommand.register(this.dispatcher);
+         StopwatchCommand.register(this.dispatcher);
+         SummonCommand.register(this.dispatcher, context);
+-        //TagCommand.register(this.dispatcher); // Folia - region threading - TODO later
+-        //TeamCommand.register(this.dispatcher, context); // Folia - region threading - TODO later
+-        //TeamMsgCommand.register(this.dispatcher); // Folia - region threading - TODO later
++        TagCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
++        TeamCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
++        TeamMsgCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
+         TeleportCommand.register(this.dispatcher);
+         TellRawCommand.register(this.dispatcher, context);
+-        //TestCommand.register(this.dispatcher, context); // Folia - region threading
+-        //TickCommand.register(this.dispatcher); // Folia - region threading - TODO later
++        TestCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
++        TickCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
+         TimeCommand.register(this.dispatcher);
+         TitleCommand.register(this.dispatcher, context);
+-        //TriggerCommand.register(this.dispatcher); // Folia - region threading - TODO later
+-        //WaypointCommand.register(this.dispatcher, context); // Folia - region threading - TODO later
++        TriggerCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
++        WaypointCommand.register(this.dispatcher, context); // YTFolia - restore the command disabled by Folia
+         WeatherCommand.register(this.dispatcher);
+         WorldBorderCommand.register(this.dispatcher);
+         if (JvmProfiler.INSTANCE.isAvailable()) {
+@@ -289,7 +289,7 @@ public class Commands {
+             OpCommand.register(this.dispatcher);
+             PardonCommand.register(this.dispatcher);
+             PardonIpCommand.register(this.dispatcher);
+-            //PerfCommand.register(this.dispatcher); // Folia - region threading - TODO later
++            PerfCommand.register(this.dispatcher); // YTFolia - restore the command disabled by Folia
+             SaveAllCommand.register(this.dispatcher); // YTFolia - region thread-safe save-all (saving is scheduled per region)
+             SaveOffCommand.register(this.dispatcher);
+             SaveOnCommand.register(this.dispatcher);
+@@ -365,6 +365,14 @@ public class Commands {
+     public void performCommand(ParseResults<CommandSourceStack> parseResults, String command, boolean throwCommandError) {
+         org.spigotmc.AsyncCatcher.catchOp("Cannot perform command async");
+         // Paper end
++        // YTFolia start - when the console runs a command that needs world context, dispatch it to the region thread containing the command source position (avoids an NPE from getCurrentWorldData() being null on the global thread)
++        if (io.papermc.paper.threadedregions.RegionizedServer.isGlobalTickThread()
++                && io.papermc.paper.threadedregions.YTFoliaCommandDispatch.requiresRegion(command)) {
++            final CommandSourceStack regionSource = parseResults.getContext().getSource();
++            io.papermc.paper.threadedregions.YTFoliaCommandDispatch.dispatchToRegion(this, regionSource, command);
++            return;
++        }
++        // YTFolia end
+         CommandSourceStack commandSourceStack = parseResults.getContext().getSource();
+         Profiler.get().push(() -> "/" + command);
+         ContextChain<CommandSourceStack> contextChain = finishParsing(parseResults, command, commandSourceStack);
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -2938,6 +2938,14 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+     public ProfileResults stopTimeProfiler() {
+         throw new UnsupportedOperationException(); // Folia - region threading
+     }
++    /**
++     * YTFolia - Folia does not support the vanilla tick time profiler, so this small method clears the "already started" state,
++     * so that /debug start can be toggled repeatedly (otherwise the flag stays true after stop).
++     */
++    public void ytFolia$resetTimeProfiler() {
++        this.debugCommandProfilerDelayStart = false;
++        this.debugCommandProfiler = null;
++    }
+ 
+     public int getMaxChainedNeighborUpdates() {
+         return 1000000;
+diff --git a/net/minecraft/server/commands/DebugCommand.java b/net/minecraft/server/commands/DebugCommand.java
+--- a/net/minecraft/server/commands/DebugCommand.java
++++ b/net/minecraft/server/commands/DebugCommand.java
+@@ -72,8 +72,13 @@ public class DebugCommand {
+         if (server.isTimeProfilerRunning()) {
+             throw ERROR_ALREADY_RUNNING.create();
+         } else {
++            // YTFolia - Folia removed the vanilla tick time profiler implementation (stopTimeProfiler throws immediately),
++            // so only the flag is set here, plus a message, to avoid "An unexpected error occurred" when running /debug stop.
+             server.startTimeProfiler();
+-            source.sendSuccess(() -> Component.translatable("commands.debug.started"), true);
++            source.sendSuccess(
++                () -> Component.literal("YTFolia: Folia does not provide the vanilla /debug time profiling, use /profiler <world> <x> <z> <seconds> or /perf"),
++                true
++            );
+             return 0;
+         }
+     }
+@@ -83,16 +88,13 @@ public class DebugCommand {
+         if (!server.isTimeProfilerRunning()) {
+             throw ERROR_NOT_RUNNING.create();
+         } else {
+-            ProfileResults profileResults = server.stopTimeProfiler();
+-            double d = (double)profileResults.getNanoDuration() / TimeUtil.NANOSECONDS_PER_SECOND;
+-            double d1 = profileResults.getTickDuration() / d;
++            // YTFolia - vanilla calls stopTimeProfiler() here to produce a profile report; on Folia that method has no implementation, so just clear the flag and show a message.
++            server.ytFolia$resetTimeProfiler();
+             source.sendSuccess(
+-                () -> Component.translatable(
+-                    "commands.debug.stopped", String.format(Locale.ROOT, "%.2f", d), profileResults.getTickDuration(), String.format(Locale.ROOT, "%.2f", d1)
+-                ),
++                () -> Component.literal("YTFolia: stopped. Folia does not provide the vanilla /debug time profiling results, use /profiler or /perf"),
+                 true
+             );
+-            return (int)d1;
++            return 0;
+         }
+     }
+ 
+diff --git a/net/minecraft/server/commands/ReloadCommand.java b/net/minecraft/server/commands/ReloadCommand.java
+--- a/net/minecraft/server/commands/ReloadCommand.java
++++ b/net/minecraft/server/commands/ReloadCommand.java
+@@ -56,8 +56,16 @@ public class ReloadCommand {
+             Collection<String> selectedIds = packRepository.getSelectedIds();
+             Collection<String> collection = discoverNewPacks(packRepository, worldData, selectedIds);
+             commandSourceStack.sendSuccess(() -> Component.translatable("commands.reload.success"), true);
+-            reloadPacks(collection, commandSourceStack);
+-            return 0;
+-        }));
++            // YTFolia start - Folia removed the thread scheduling needed for resource reloading (MinecraftServer.execute throws UnsupportedOperationException),
++            // so catch the exception and print a message, to avoid spamming "An unexpected error occurred" in the console.
++            try {
++                reloadPacks(collection, commandSourceStack);
++            } catch (final UnsupportedOperationException ex) {
++                commandSourceStack.sendFailure(Component.literal(
++                    "YTFolia: Folia does not support /reload (datapack/recipe reloading), restart the server; to reload only plugins use /bukkit:reload"
++                ));
++            }
++            // YTFolia end
++            return 0;        }));
+     }
+ }

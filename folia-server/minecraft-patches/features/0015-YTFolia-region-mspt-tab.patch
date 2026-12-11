@@ -1,0 +1,71 @@
+From: YTFolia <ytsj1206@users.noreply.github.com>
+Subject: [PATCH] YTFolia: add the YTFoliaTab region MSPT data interface class
+
+YTFoliaTab.java was previously written into the source tree by hand but never captured in a patch; this turns it into a proper patch
+so that it is never dropped when applyAllPatches rebuilds the sources (the YTtab plugin calls it through reflection).
+diff --git a/io/papermc/paper/threadedregions/YTFoliaTab.java b/io/papermc/paper/threadedregions/YTFoliaTab.java
+new file mode 100644
+index 0000000..d2de856
+--- /dev/null
++++ b/io/papermc/paper/threadedregions/YTFoliaTab.java
+@@ -0,0 +1,59 @@
++package io.papermc.paper.threadedregions;
++
++import ca.spottedleaf.moonrise.common.time.TickData;
++import io.papermc.paper.threadedregions.TickRegions;
++import net.minecraft.server.level.ServerPlayer;
++
++import java.util.Locale;
++
++/**
++ * YTFolia - expose the MSPT / TPS / load / region id of the "player's current region" to plugins (for example YTtab).
++ *
++ * <p>YTFolia is regionised and multithreaded: each region is ticked by its own thread, so MSPT differs completely between regions,
++ * the server-wide average /mspt and /tps are of no reference value for player experience; only the numbers of the region under the player's feet matter.
++ *
++ * <p>The plugin side (YTtab) calls {@link #currentRegionInfo()} through reflection,
++ * and **must call it on the region thread the player is in** (YTtab uses the player's own scheduled task, which satisfies this condition).
++ *
++ * <p>Returned array: {@code [0]=MSPT with two decimals, [1]=TPS with two decimals, [2]=load percentage, [3]=region id};
++ * returns {@code null} while the region is not ready yet.
++ */
++public final class YTFoliaTab {
++
++    private YTFoliaTab() {
++    }
++
++    /**
++     * Read the data of the current region. <b>Must be called on the region thread of the target player.</b>
++     *
++     * @return a string array of length 4, or null when it cannot be read
++     */
++    public static String[] currentRegionInfo() {
++        final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region =
++                TickRegionScheduler.getCurrentRegion();
++        if (region == null) {
++            return null;
++        }
++        final TickData.TickReportData report = region.getData().getRegionSchedulingHandle().getTickReport5s(System.nanoTime());
++        if (report == null) {
++            return null;
++        }
++        final double mspt = report.timePerTickData().segmentAll().average() / 1.0E6;
++        final double tps = report.tpsData().segmentAll().average();
++        final double utilisation = report.utilisation();
++        return new String[]{
++                String.format(Locale.ROOT, "%.2f", mspt),
++                String.format(Locale.ROOT, "%.2f", tps),
++                String.format(Locale.ROOT, "%.1f", utilisation * 100.0),
++                Long.toString(region.getData().id)
++        };
++    }
++
++    /**
++     * Same as above, but takes a player argument (clearer semantics for plugin callers).
++     * <b>Likewise it must be called on the region thread the player is in.</b>
++     */
++    public static String[] currentRegionInfo(final ServerPlayer player) {
++        return currentRegionInfo();
++    }
++}
+\ No newline at end of file

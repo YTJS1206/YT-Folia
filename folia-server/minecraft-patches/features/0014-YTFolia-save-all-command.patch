@@ -1,0 +1,236 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ytsj <ytsj@localhost>
+Date: Sat, 29 Nov 2026 11:30:00 +0800
+Subject: [PATCH] YTFolia: re-add /save-all (region thread-safe version)
+
+diff --git a/net/minecraft/commands/Commands.java b/net/minecraft/commands/Commands.java
+index c859197..67723a8 100644
+--- a/net/minecraft/commands/Commands.java
++++ b/net/minecraft/commands/Commands.java
+@@ -290,7 +290,7 @@ public class Commands {
+             PardonCommand.register(this.dispatcher);
+             PardonIpCommand.register(this.dispatcher);
+             //PerfCommand.register(this.dispatcher); // Folia - region threading - TODO later
+-            //SaveAllCommand.register(this.dispatcher); // Folia - region threading - TODO later
++            SaveAllCommand.register(this.dispatcher); // YTFolia - region thread-safe save-all (saving is scheduled per region)
+             SaveOffCommand.register(this.dispatcher);
+             SaveOnCommand.register(this.dispatcher);
+             SetPlayerIdleTimeoutCommand.register(this.dispatcher);
+diff --git a/net/minecraft/server/commands/SaveAllCommand.java b/net/minecraft/server/commands/SaveAllCommand.java
+index e37b714..eb9cb1f 100644
+--- a/net/minecraft/server/commands/SaveAllCommand.java
++++ b/net/minecraft/server/commands/SaveAllCommand.java
+@@ -1,17 +1,52 @@
+ package net.minecraft.server.commands;
+ 
++import ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO;
++import ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel;
+ import com.mojang.brigadier.CommandDispatcher;
+-import com.mojang.brigadier.exceptions.CommandSyntaxException;
+ import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
++import io.papermc.paper.threadedregions.RegionizedServer;
++import io.papermc.paper.threadedregions.ThreadedRegionizer;
++import io.papermc.paper.threadedregions.TickRegions;
+ import net.minecraft.commands.CommandSourceStack;
+ import net.minecraft.commands.Commands;
+ import net.minecraft.network.chat.Component;
+ import net.minecraft.server.MinecraftServer;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.level.ChunkPos;
+ 
++import java.io.IOException;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.concurrent.atomic.AtomicInteger;
++
++/**
++ * YTFolia - region thread-safe version of /save-all.
++ *
++ * <p>The vanilla implementation calls {@code MinecraftServer#saveEverything} directly on the "main thread"
++ * -> {@code ServerLevel#save} -> {@code ChunkHolderManager#saveAllChunksRegionised},
++ * but that method internally relies on {@code TickRegionScheduler.getCurrentRegion()} and can only run on the thread that owns the region,
++ * so on Folia it cannot obtain a region and saves nothing at all (this is also why upstream commented this command out).
++ *
++ * <p>This patch works as follows:
++ * <ol>
++ *   <li>first move command execution to the global thread (command execution must not block on a region thread);</li>
++ *   <li>enumerate all regions of every world and queue one task per region, so each region's own thread saves the chunks it owns;</li>
++ *   <li>once everything is done, return to the global thread: flush to disk, save player data, save level.dat, then report the result back to the executor;</li>
++ *   <li>if region merging/unloading prevents some tasks from running, a timeout fallback finishes the job, so players never wait forever.</li>
++ * </ol>
++ */
+ public class SaveAllCommand {
+-    private static final SimpleCommandExceptionType ERROR_FAILED = new SimpleCommandExceptionType(Component.translatable("commands.save.failed"));
+ 
+-    public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
++    private static final SimpleCommandExceptionType ERROR_FAILED =
++        new SimpleCommandExceptionType(Component.translatable("commands.save.failed"));
++
++    /** How long region tasks are waited for at most; on timeout, flush to disk and finish (normally this completes in an instant). */
++    private static final long REGION_SAVE_TIMEOUT_SECONDS = 30L;
++
++    public static void register(final CommandDispatcher<CommandSourceStack> dispatcher) {
+         dispatcher.register(
+             Commands.literal("save-all")
+                 .requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+@@ -20,15 +55,150 @@ public class SaveAllCommand {
+         );
+     }
+ 
+-    private static int saveAll(CommandSourceStack source, boolean flush) throws CommandSyntaxException {
++    private static int saveAll(final CommandSourceStack source, final boolean flush) {
++        // This reply runs on the caller's own thread, so it is safe
+         source.sendSuccess(() -> Component.translatable("commands.save.saving"), false);
+-        MinecraftServer server = source.getServer();
+-        boolean flag = server.saveEverything(true, flush, true);
+-        if (!flag) {
+-            throw ERROR_FAILED.create();
++
++        final Runnable run = () -> startSave(source, flush);
++        if (RegionizedServer.isGlobalTickThread()) {
++            run.run();
++        } else {
++            RegionizedServer.getInstance().addTask(run);
++        }
++        return 1;
++    }
++
++    /** Starts a save on the global thread. */
++    private static void startSave(final CommandSourceStack source, final boolean flush) {
++        final MinecraftServer server = source.getServer();
++        final List<ServerLevel> worlds = new ArrayList<>();
++        for (final ServerLevel world : server.getAllLevels()) {
++            worlds.add(world);
++        }
++
++        final List<ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData>> regions =
++            new ArrayList<>();
++        for (final ServerLevel world : worlds) {
++            world.regioniser.computeForAllRegions(regions::add);
++        }
++
++        final AtomicBoolean finished = new AtomicBoolean(false);
++        final AtomicInteger pending = new AtomicInteger(regions.size());
++
++        if (regions.isEmpty()) {
++            finish(source, worlds, flush, finished);
++            return;
++        }
++
++        for (final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region : regions) {
++            final ServerLevel world = region.regioniser.world;
++            final ChunkPos center = region.getCenterChunk();
++            final int chunkX = center == null ? 0 : center.x;
++            final int chunkZ = center == null ? 0 : center.z;
++
++            // Queue onto the thread that owns this region: only it can safely iterate over and save its own chunks
++            RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(world, chunkX, chunkZ, () -> {
++                try {
++                    ((ChunkSystemServerLevel) world).moonrise$getChunkTaskScheduler()
++                        .chunkHolderManager
++                        .saveAllChunks(false, false, false, false);
++                } catch (final Throwable thr) {
++                    MinecraftServer.LOGGER.error("[YTFolia] save-all failed to save region chunks (world "
++                        + world.getWorld().getName() + ", region center " + chunkX + "," + chunkZ + ")", thr);
++                } finally {
++                    if (pending.decrementAndGet() == 0) {
++                        // Finish on the global thread (flushing, saving player data and level.dat must all happen on the global thread)
++                        RegionizedServer.getInstance().addTask(() -> finish(source, worlds, flush, finished));
++                    }
++                }
++            });
++        }
++
++        // Fallback: if some regions are merged/unloaded while waiting, their tasks may never run, so finish anyway once the timeout expires
++        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(REGION_SAVE_TIMEOUT_SECONDS);
++        RegionizedServer.getInstance().addTask(new Runnable() {
++            @Override
++            public void run() {
++                if (finished.get()) {
++                    return; // already finished, do not reschedule
++                }
++                if (pending.get() > 0 && System.nanoTime() < deadline) {
++                    RegionizedServer.getInstance().addTask(this); // check again next tick
++                    return;
++                }
++                RegionizedServer.getInstance().addTask(() -> finish(source, worlds, flush, finished));
++            }
++        });
++    }
++
++    /** Finishing step (global thread): flush to disk, save player data, save level.dat, then report the result to the executor. */
++    private static void finish(final CommandSourceStack source, final List<ServerLevel> worlds, final boolean flush,
++                               final AtomicBoolean finished) {
++        if (!finished.compareAndSet(false, true)) {
++            return; // run only once
++        }
++
++        boolean ok = true;
++
++        // 1) flush region file I/O to disk (the flush variant additionally waits for the region file handles to finish writing)
++        for (final ServerLevel world : worlds) {
++            try {
++                MoonriseRegionFileIO.flush(world);
++                if (flush) {
++                    MoonriseRegionFileIO.flushRegionStorages(world);
++                }
++            } catch (final IOException ex) {
++                ok = false;
++                MinecraftServer.LOGGER.error("[YTFolia] save-all flush failed (world "
++                    + world.getWorld().getName() + ")", ex);
++            } catch (final Throwable thr) {
++                ok = false;
++                MinecraftServer.LOGGER.error("[YTFolia] save-all flush threw an exception (world "
++                    + world.getWorld().getName() + ")", thr);
++            }
++        }
++
++        // 2) player data: on the global thread isTickThreadFor(player) returns true for online players, so each of them can be saved
++        try {
++            source.getServer().getPlayerList().saveAll();
++        } catch (final Throwable thr) {
++            ok = false;
++            MinecraftServer.LOGGER.error("[YTFolia] save-all failed to save player data", thr);
++        }
++
++        // 3) level.dat / data storage
++        for (final ServerLevel world : worlds) {
++            try {
++                world.saveLevelData(false);
++            } catch (final Throwable thr) {
++                ok = false;
++                MinecraftServer.LOGGER.error("[YTFolia] save-all failed to save world data (world "
++                    + world.getWorld().getName() + ")", thr);
++            }
++        }
++
++        if (ok) {
++            reply(source, true);
++        } else {
++            reply(source, false);
++        }
++    }
++
++    /** Output: players must receive the message on their own region thread; the console does not care. */
++    private static void reply(final CommandSourceStack source, final boolean success) {
++        final Runnable send = () -> {
++            if (success) {
++                source.sendSuccess(() -> Component.translatable("commands.save.success"), true);
++            } else {
++                source.sendFailure(Component.translatable("commands.save.failed"));
++            }
++        };
++        if (source.getEntity() instanceof ServerPlayer player) {
++            RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
++                player.level(), player.chunkPosition().x, player.chunkPosition().z, send
++            );
+         } else {
+-            source.sendSuccess(() -> Component.translatable("commands.save.success"), true);
+-            return 1;
++            send.run();
+         }
+     }
+ }

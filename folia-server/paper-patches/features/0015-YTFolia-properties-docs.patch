@@ -1,0 +1,34 @@
+From: YTFolia <ytsj1206@users.noreply.github.com>
+Subject: [PATCH] YTFolia: document the region MSPT API
+
+Document the region MSPT / TPS / load placeholders in YTFolia.properties so it is
+easy to look up later where these numbers come from.
+diff --git a/src/main/resources/YTFolia.properties b/src/main/resources/YTFolia.properties
+index c69b6b1..a056998 100644
+--- a/src/main/resources/YTFolia.properties
++++ b/src/main/resources/YTFolia.properties
+@@ -111,3 +111,24 @@ region-mspt-show-border=true
+ # Recommended: 48 (default) looks comfortable; lower it to 32 if it is too dense, raise it to 64/96 to see farther.
+ region-mspt-border-radius=48
+ 
++# -------------------------------------------------------------------
++# Region MSPT data API (for plugins)
++# -------------------------------------------------------------------
++# Description:
++#   Folia is regionised multithreading: every region is ticked by its own thread,
++#   so MSPT differs completely between regions, which makes the server-wide average /mspt and /tps of little use;
++#   to know whether the spot under the player's feet is lagging, look at the numbers of the region they are in.
++#
++#   These numbers are now shown by the YTtab plugin (player list / chat prefix etc., via placeholders):
++#       %yttab_region_mspt%    region MSPT (two decimal places)
++#       %yttab_region_tps%     region TPS
++#       %yttab_region_load%    region load percentage
++#       %yttab_region_id%      region id
++#
++#   On the server side, a single read-only method is provided in io.papermc.paper.threadedregions.YTFoliaTab,
++#   currentRegionInfo(), which plugins call via reflection; the refresh rate and the display position are up to the plugin.
++#
++#   Therefore:
++#     - the /regionmspt command still exists and shows this data on the action bar
++#     - the region-mspt-* options above control its refresh rate and border drawing
++#     - the read-only API is only needed by plugins that render the numbers themselves

@@ -1,16 +1,16 @@
 From 000000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: YTFolia <yt@ytsjmc.cn>
 Date: Sat, 05 Dec 2026 10:12:00 +0800
-Subject: [PATCH] YTFolia tick freeze 真正生效
+Subject: [PATCH] YTFolia: make tick freeze actually take effect
 
-原版的 tickRateManager.tick()（更新 runGameElements，即区域 tick 判断冻结用的开关）
-被 Folia 注释掉后没人补调，导致 /tick freeze 之后 runGameElements 一直是 true：
-区块、流体、天气、生物、箭、掉落物都照常 tick，只有客户端收到「已冻结」的显示。
-表现为冻结后小白（弓僵尸）还能射箭、掉落物还在落地、生物还会来攻击。
+Vanilla's tickRateManager.tick() (which updates runGameElements, the flag the region tick freeze
+check reads) was commented out in Folia and never called anywhere, so runGameElements stays true
+after /tick freeze: chunks, fluids, weather, mobs, arrows and dropped items all tick as usual, and
+only the client is told it is frozen. Skeletons still shoot arrows, items still land, mobs still attack.
 
-修复：在 RegionizedServer.globalTick 里每个全局 tick 补调一次 tickRateManager.tick()
-（原版语义就是每 tick 更新一次冻结/step 状态），并把 runGameElements 改成 volatile，
-保证区域线程能看到全局线程写入的冻结状态。
+Fix: call tickRateManager.tick() once per global tick in RegionizedServer.globalTick (vanilla
+semantics update the freeze/step state once per tick), and make runGameElements volatile so
+region threads can see the freeze state written by the global thread.
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
 index 4122648..34ce25c 100644
@@ -18,10 +18,10 @@ index 4122648..34ce25c 100644
 +++ b/io/papermc/paper/threadedregions/RegionizedServer.java
 @@ -340,5 +340,14 @@
          ++this.tickCount;
-+        // YTFolia start - /tick freeze 修复：原版里更新 runGameElements（区域 tick 判断冻结用的开关）
-+        // 的 tickRateManager.tick() 被 Folia 注释掉了且没人补调，导致 /tick freeze 后 runGameElements
-+        // 一直是 true：区块/流体/天气/生物/箭/掉落物照常 tick，只有客户端收到「已冻结」显示。
-+        // 在这里每个全局 tick 补调一次，冻结/step/sprint 状态才真正生效。
++        // YTFolia start - /tick freeze fix: vanilla's tickRateManager.tick() updates runGameElements,
++        // the flag the region tick freeze check reads; Folia commented it out and nothing calls it, so
++        // after /tick freeze runGameElements stays true and chunks/fluids/weather/mobs/arrows/items keep
++        // ticking (the client only shows frozen). Calling it once per global tick makes freeze/step/sprint apply.
 +        final net.minecraft.server.MinecraftServer tickRateOwner = net.minecraft.server.MinecraftServer.getServer();
 +        if (tickRateOwner != null) {
 +            tickRateOwner.tickRateManager().tick();
@@ -38,6 +38,6 @@ index 3dfda3c..41fc2e3 100644
 @@ -11,3 +11,4 @@
      protected int frozenTicksToRun = 0;
 -    protected boolean runGameElements = true;
-+    // YTFolia - volatile：由全局线程写入（tickRateManager.tick()），各区域线程读取（runsNormally / isEntityFrozen），必须保证可见性，否则冻结状态传不到区域
++    // YTFolia - volatile: written by the global thread (tickRateManager.tick()) and read by region threads (runsNormally / isEntityFrozen); visibility is required or the freeze state never reaches the regions
 +    protected volatile boolean runGameElements = true;
      protected boolean isFrozen = false;

@@ -11,7 +11,7 @@ index 01e067a..6fa227b 100644
              this.joining = false;
          }
          // CraftBukkit end
-+        // YTFolia start - /regionmspt：在动作栏上显示这个玩家所在区域的 MSPT（跑在玩家自己的区域线程上）
++        // YTFolia start - /regionmspt: show the MSPT of the region this player is in on the action bar (runs on the player's own region thread)
 +        if (io.papermc.paper.threadedregions.commands.CommandRegionMspt.hasEnabledPlayers()) {
 +            io.papermc.paper.threadedregions.commands.CommandRegionMspt.tick(this);
 +        }
@@ -56,31 +56,31 @@ new file mode 100644
 +import java.util.concurrent.ConcurrentHashMap;
 +
 +/**
-+ * YTFolia - /regionmspt：开关「在动作栏显示玩家所在区域的 MSPT」。
++ * YTFolia - /regionmspt: toggles "show the MSPT of the player's region on the action bar".
 + *
-+ * <p>Folia 是区域化多线程：每个区域（Region）由自己的线程 tick，<b>各区域的 MSPT 完全不同</b>，
-+ * 所以看全服平均的 /mspt、/tps 没什么意义，想知道自己脚下这块地方卡不卡，得看所在区域的数字。
++ * <p>Folia is regionised and multithreaded: every region is ticked by its own thread, and <b>the MSPT of each region is completely different</b>,
++ * so the server-wide average reported by /mspt and /tps means little; to know whether the ground under your feet is lagging, look at the number for your own region.
 + *
-+ * <p>用法：
++ * <p>Usage:
 + * <pre>
-+ *     /regionmspt            开关自己的显示
-+ *     /regionmspt &lt;玩家名&gt;    开关别人的显示（需要权限 ytfolia.command.regionmspt.others）
++ *     /regionmspt                  toggles your own display
++ *     /regionmspt &lt;player name&gt;    toggles another player's display (requires permission ytfolia.command.regionmspt.others)
 + * </pre>
 + *
-+ * <p>显示内容是动作栏（action bar）上的一行，每 region-mspt-refresh-ticks 个 tick 刷一次：
++ * <p>The output is a single line on the action bar, refreshed every region-mspt-refresh-ticks ticks:
 + * <pre>
-+ *     MSPT 12.34  TPS 19.85  负载 38.2%  区域 #12 [world 12,-3]  区块 42 玩家 3 实体 57
++ *     MSPT 12.34  TPS 19.85  Load 38.2%  Region #12 [world 12,-3]  Chunks 42 Players 3 Entities 57
 + * </pre>
 + *
-+ * <p>数据来源和 /tps region 一致：{@code region.getData().getRegionSchedulingHandle().getTickReport5s()}。
-+ * 刷新动作放在 {@code ServerPlayer#tick()} 里，因为那一刻线程就是玩家所在区域的线程，读区域数据是安全的。
++ * <p>The data source is the same as /tps region: {@code region.getData().getRegionSchedulingHandle().getTickReport5s()}.
++ * The refresh happens inside {@code ServerPlayer#tick()}, because at that moment the thread already is the player's region thread, so reading region data is safe.
 + */
 +public final class CommandRegionMspt extends Command {
 +
-+    /** 已经打开显示的玩家（只记在内存里，重启服务器后重置）。 */
++    /** Players that have the display enabled (kept in memory only, reset after a server restart). */
 +    private static final Set<UUID> ENABLED = ConcurrentHashMap.newKeySet();
 +
-+    /** 给别的玩家开关显示需要的权限。 */
++    /** Permission required to toggle the display for another player. */
 +    public static final String OTHERS_PERMISSION = "ytfolia.command.regionmspt.others";
 +
 +    private static final ThreadLocal<DecimalFormat> TWO_DECIMAL_PLACES = ThreadLocal.withInitial(() -> new DecimalFormat("########0.00"));
@@ -90,23 +90,23 @@ new file mode 100644
 +    private static final TextColor VALUE = TextColor.color(145, 198, 243);
 +
 +    // ==================================================================
-+    //  区域边界可视化（效果类似 F3+G 的区块边界，但画的是"区域"的边界）
++    //  Region border visualisation (similar to the chunk borders from F3+G, but it draws the borders of a "region")
 +    // ==================================================================
 +
-+    /** 区域边界用的金色粒子；"我脚下这个区块"用的青色粒子。 */
++    /** Gold particles for the region border; cyan particles for "the chunk I am standing on". */
 +    private static final DustParticleOptions BORDER_PARTICLE = new DustParticleOptions(0xFFAA00, 1.0F);
 +    private static final DustParticleOptions CHUNK_PARTICLE = new DustParticleOptions(0x33FFFF, 0.8F);
 +
-+    /** 画线时每隔多少方块放一个粒子（越小越密、发包越多）。 */
++    /** Spacing in blocks between two particles when drawing a line (smaller means denser and more packets). */
 +    private static final int BORDER_STEP = 4;
 +
-+    /** 单次刷新最多发多少个粒子包（区域边界太长时兜底，防止刷屏）。 */
++    /** Maximum number of particle packets per refresh (a safeguard against packet floods when the region border is very long). */
 +    private static final int MAX_PARTICLES_PER_REFRESH = 400;
 +
-+    /** 区域区块集合的缓存有效期：区域形状会随玩家走动发生变化，1 秒足够新。 */
++    /** Cache lifetime of a region's chunk set: region shapes change as players move around, and 1 second is fresh enough. */
 +    private static final long CHUNK_CACHE_NANOS = 1_000_000_000L;
 +
-+    /** 区域 id -> 它拥有的区块集合（带时间戳）。 */
++    /** Region id -> the set of chunks it owns (with a timestamp). */
 +    private static final Map<Long, CachedChunks> OWNED_CHUNKS = new ConcurrentHashMap<>();
 +
 +    private record CachedChunks(LongOpenHashSet chunks, long stamp) {
@@ -114,8 +114,8 @@ new file mode 100644
 +
 +    public CommandRegionMspt() {
 +        super("regionmspt");
-+        this.description = "开关：在动作栏显示你所在区域的 MSPT（Folia 每个区域独立 tick，MSPT 各不相同）";
-+        this.usageMessage = "/regionmspt [玩家名]";
++        this.description = "Toggle: display the MSPT of your region on the action bar (on Folia every region is ticked independently, so MSPTs differ)";
++        this.usageMessage = "/regionmspt [player name]";
 +        this.setPermission("ytfolia.command.regionmspt");
 +    }
 +
@@ -127,12 +127,12 @@ new file mode 100644
 +
 +        if (args.length == 0) {
 +            if (!(sender instanceof Player)) {
-+                sender.sendMessage(Component.text("控制台需要指定玩家名：/regionmspt <玩家名>", NamedTextColor.RED));
++                sender.sendMessage(Component.text("The console must specify a player name: /regionmspt <player name>", NamedTextColor.RED));
 +                return true;
 +            }
 +            final ServerPlayer target = CommandUtil.getPlayer(sender.getName());
 +            if (target == null) {
-+                sender.sendMessage(Component.text("取不到你自己的玩家对象，请稍后再试", NamedTextColor.RED));
++                sender.sendMessage(Component.text("Could not get your own player object, please try again later", NamedTextColor.RED));
 +                return true;
 +            }
 +            toggle(sender, target);
@@ -140,13 +140,13 @@ new file mode 100644
 +        }
 +
 +        if (!sender.hasPermission(OTHERS_PERMISSION)) {
-+            sender.sendMessage(Component.text("你没有权限开关别人的区域显示（需要权限 " + OTHERS_PERMISSION + "）", NamedTextColor.RED));
++            sender.sendMessage(Component.text("You do not have permission to toggle the region display of other players (requires permission " + OTHERS_PERMISSION + ")", NamedTextColor.RED));
 +            return true;
 +        }
 +
 +        final ServerPlayer target = CommandUtil.getPlayer(args[0]);
 +        if (target == null) {
-+            sender.sendMessage(Component.text("找不到在线玩家：" + args[0], NamedTextColor.RED));
++            sender.sendMessage(Component.text("Player not found online: " + args[0], NamedTextColor.RED));
 +            return true;
 +        }
 +        toggle(sender, target);
@@ -154,10 +154,10 @@ new file mode 100644
 +    }
 +
 +    /**
-+     * 开 / 关某个玩家的显示。
++     * Toggles the display for a player.
 +     *
-+     * @param sender 执行命令的人（用来回话）
-+     * @param target 目标玩家
++     * @param sender the command executor (used to reply)
++     * @param target the target player
 +     */
 +    private static void toggle(final CommandSender sender, final ServerPlayer target) {
 +        final UUID id = target.getUUID();
@@ -171,29 +171,29 @@ new file mode 100644
 +        }
 +
 +        if (!enabled) {
-+            // 关掉时把这行字从动作栏上抹掉
++            // Clear the line from the action bar when disabling
 +            target.displayClientMessage(io.papermc.paper.adventure.PaperAdventure.asVanilla(Component.empty()), true);
 +        } else {
-+            // 打开时立刻刷一次，不用等下一个刷新周期
++            // Refresh immediately when enabling, without waiting for the next refresh cycle
 +            updateDisplay(target);
 +        }
 +
 +        sender.sendMessage(Component.text()
-+            .append(Component.text("区域 MSPT 显示：", LABEL))
++            .append(Component.text("Region MSPT display: ", LABEL))
 +            .append(Component.text(target.getScoreboardName(), VALUE))
-+            .append(Component.text(enabled ? " 已开启" : " 已关闭", enabled ? NamedTextColor.GREEN : NamedTextColor.RED))
++            .append(Component.text(enabled ? " enabled" : " disabled", enabled ? NamedTextColor.GREEN : NamedTextColor.RED))
 +            .append(enabled
-+                ? Component.text("（动作栏会显示他所在区域的 MSPT / TPS / 负载）", NamedTextColor.GRAY)
++                ? Component.text(" (the action bar shows the MSPT / TPS / load of the region they are in)", NamedTextColor.GRAY)
 +                : Component.empty())
 +            .build());
 +    }
 +
 +    /**
-+     * 由 {@code ServerPlayer#tick()} 调用。
++     * Called from {@code ServerPlayer#tick()}.
 +     *
-+     * <p>玩家 tick 的线程就是他所在区域的线程，所以这里读区域数据不会跨线程。
++     * <p>A player is ticked on the thread of their own region, so reading region data here never crosses threads.
 +     *
-+     * @param player 玩家
++     * @param player the player
 +     */
 +    public static void tick(final ServerPlayer player) {
 +        if (ENABLED.isEmpty() || !ENABLED.contains(player.getUUID())) {
@@ -207,18 +207,18 @@ new file mode 100644
 +    }
 +
 +    /**
-+     * 有没有人打开了显示（{@code ServerPlayer#tick()} 里先用它挡一下，没人开就什么都不做）。
++     * Whether anyone has the display enabled ({@code ServerPlayer#tick()} checks this first, so nothing happens when nobody does).
 +     *
-+     * @return 有人打开返回 true
++     * @return true when at least one player has it enabled
 +     */
 +    public static boolean hasEnabledPlayers() {
 +        return !ENABLED.isEmpty();
 +    }
 +
 +    /**
-+     * 读当前区域的数据并把它发到玩家动作栏上。
++     * Reads the data of the current region and sends it to the player's action bar.
 +     *
-+     * @param player 玩家（必须在自己的区域线程上调用）
++     * @param player the player (must be called on their own region thread)
 +     */
 +    private static void updateDisplay(final ServerPlayer player) {
 +        final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region =
@@ -251,32 +251,32 @@ new file mode 100644
 +            .append(Component.text(TWO_DECIMAL_PLACES.get().format(mspt), CommandUtil.getColourForMSPT(mspt)))
 +            .append(Component.text("  TPS ", LABEL))
 +            .append(Component.text(TWO_DECIMAL_PLACES.get().format(tps), CommandUtil.getColourForTPS(tps)))
-+            .append(Component.text("  负载 ", LABEL))
++            .append(Component.text("  Load ", LABEL))
 +            .append(Component.text(ONE_DECIMAL_PLACES.get().format(utilisation * 100.0) + "%", CommandUtil.getUtilisationColourRegion(utilisation)))
-+            .append(Component.text("  区域 #" + regionId + " " + location + "  ", LABEL))
-+            .append(Component.text("区块 " + stats.getChunkCount() + " 玩家 " + stats.getPlayerCount() + " 实体 " + stats.getEntityCount(), VALUE))
++            .append(Component.text("  Region #" + regionId + " " + location + "  ", LABEL))
++            .append(Component.text("Chunks " + stats.getChunkCount() + " Players " + stats.getPlayerCount() + " Entities " + stats.getEntityCount(), VALUE))
 +            .build()), true);
 +
-+        // 顺带把"我所在的区域"的边界画出来（金色），脚下这个区块描一圈（青色）
++        // Also draw the border of "the region I am in" (gold) and outline the chunk underfoot (cyan)
 +        if (com.destroystokyo.paper.profile.CraftPlayerProfile.regionMsptShowBorder) {
 +            drawRegionBorder(player, region);
 +        }
 +    }
 +
 +    /**
-+     * 在玩家周围把他所在区域的边界"画"出来。
++     * "Draws" the border of the player's region around the player.
 +     *
-+     * <p>做法和 F3+G 看到的区块边界一个思路：区域的组成单位是区块，
-+     * 只要某个区块的<b>邻居不属于本区域</b>，那条边就是区域边界，于是在这条边上撒粒子。
-+     * 只画玩家周围 {@code region-mspt-border-radius} 格以内的部分（区域可能很大），
-+     * 另外把玩家脚下的区块单独描一圈当参照物。
++     * <p>The idea is the same as the chunk borders shown by F3+G: a region is made up of chunks,
++     * so whenever a chunk's <b>neighbour does not belong to this region</b>, that edge is a region border and particles are scattered along it.
++     * Only the part within {@code region-mspt-border-radius} blocks around the player is drawn (a region can be huge);
++     * the chunk under the player is also outlined separately as a reference.
 +     *
-+     * <p>粒子是直接给这个玩家发 {@link ClientboundLevelParticlesPacket} 包的，
-+     * 不碰世界、也不读别人区域的区块，所以在玩家自己的区域线程上调用是安全的
-+     * （本方法由 {@code ServerPlayer#tick()} 间接调用）。
++     * <p>The particles are sent to this player directly as {@link ClientboundLevelParticlesPacket} packets,
++     * without touching the world or reading chunks of other regions, so calling this on the player's own region thread is safe
++     * (this method is invoked indirectly from {@code ServerPlayer#tick()}).
 +     *
-+     * @param player 玩家
-+     * @param region 玩家所在的区域
++     * @param player the player
++     * @param region the region the player is in
 +     */
 +    private static void drawRegionBorder(final ServerPlayer player,
 +                                         final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region) {
@@ -307,7 +307,7 @@ new file mode 100644
 +                final double minZ = cz << 4;
 +                final double maxZ = minZ + 16.0D;
 +
-+                // 四个方向：邻居区块不属于本区域 -> 这条边是区域边界
++                // Four directions: a neighbour chunk outside this region means that edge is a region border
 +                if (!owned.contains(CoordinateUtils.getChunkKey(cx - 1, cz))) {
 +                    budget = drawLine(player, BORDER_PARTICLE, minX, minZ, minX, maxZ, py, px, pz, radius, budget);
 +                }
@@ -323,7 +323,7 @@ new file mode 100644
 +            }
 +        }
 +
-+        // 玩家自己站的区块，单独描一圈（区域很大时也有个参照）
++        // Outline the chunk the player stands on separately (a reference even when the region is huge)
 +        if (budget > 0) {
 +            final double minX = ((int) Math.floor(px) >> 4) << 4;
 +            final double minZ = ((int) Math.floor(pz) >> 4) << 4;
@@ -337,12 +337,12 @@ new file mode 100644
 +    }
 +
 +    /**
-+     * 从 (x1,z1) 画到 (x2,z2)，每 {@link #BORDER_STEP} 格放一个粒子。
++     * Draws from (x1,z1) to (x2,z2), placing one particle every {@link #BORDER_STEP} blocks.
 +     *
-+     * @param y      粒子高度（玩家脚底略上方）
-+     * @param radius 只画离玩家这个距离以内的点
-+     * @param budget 剩余可发包数
-+     * @return 剩余可发包数
++     * @param y      particle height (slightly above the player's feet)
++     * @param radius only points within this distance of the player are drawn
++     * @param budget remaining packet budget
++     * @return remaining packet budget
 +     */
 +    private static int drawLine(final ServerPlayer player, final DustParticleOptions particle,
 +                                final double x1, final double z1, final double x2, final double z2,
@@ -367,13 +367,13 @@ new file mode 100644
 +    }
 +
 +    /**
-+     * 取某个区域拥有的区块集合（带 1 秒缓存）。
++     * Returns the chunk set owned by a region (cached for 1 second).
 +     *
-+     * <p>{@code getOwnedChunks()} 内部会拿区域化读锁，所以从区域线程调用是安全的；
-+     * 但区域区块集合可能很大，因此缓存 1 秒，避免每 10 tick 就整份复制一次。
++     * <p>{@code getOwnedChunks()} takes the regioniser read lock internally, so calling it from a region thread is safe;
++     * but the chunk set of a region can be large, so it is cached for 1 second to avoid copying all of it every 10 ticks.
 +     *
-+     * @param region 区域
-+     * @return 区块键集合（{@code CoordinateUtils.getChunkKey(x, z)}）
++     * @param region the region
++     * @return the set of chunk keys ({@code CoordinateUtils.getChunkKey(x, z)})
 +     */
 +    private static LongOpenHashSet ownedChunksOf(final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region) {
 +        final long id = region.getData().id;
@@ -391,7 +391,7 @@ new file mode 100644
 +        final LongOpenHashSet set = new LongOpenHashSet(keys.size());
 +        set.addAll(keys);
 +
-+        // 区域 id 会随区域合并/拆分不断增加，缓存太大时清一次，避免长期占内存
++        // Region ids keep growing as regions merge and split, so clear the cache when it gets large to avoid holding memory forever
 +        if (OWNED_CHUNKS.size() > 512) {
 +            OWNED_CHUNKS.clear();
 +        }
@@ -412,7 +412,7 @@ new file mode 100644
 +        return this.tabComplete(sender, alias, args, null);
 +    }
 +
-+    /** 调试用：当前有多少人打开了显示。 */
++    /** For debugging: how many players currently have the display enabled. */
 +    public static int enabledCount() {
 +        return ENABLED.size();
 +    }

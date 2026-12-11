@@ -13,11 +13,11 @@ index c81d821d19f730342faad00f03f570961802390b..f779de1b99aa030ba83cf4960ddb0d6d
              return;
          }
 -        org.bukkit.Bukkit.getAsyncScheduler().runDelayed(org.bukkit.Bukkit.getPluginManager().getPlugin("YTFolia"), task -> {
-+        // 注意：绝对不能用 Bukkit/Folia 的调度器。
-+        // 本方法在 CraftServer 构造阶段被调用，此时插件管理器还没注册任何插件，
-+        // getPlugin("YTFolia") 返回 null，而 Folia 的 AsyncScheduler.runDelayed 会用
-+        // Objects.requireNonNull 校验插件参数，直接抛 NullPointerException 导致服务器崩溃。
-+        // 改用普通守护线程：不依赖插件管理器，也不占用 tick 线程，服务器关闭时自动结束。
++        // Note: the Bukkit/Folia scheduler must never be used here.
++        // This method runs while CraftServer is being constructed, before the plugin manager has registered any plugin,
++        // so getPlugin("YTFolia") returns null, and Folia's AsyncScheduler.runDelayed checks
++        // the plugin argument with Objects.requireNonNull and throws a NullPointerException, crashing the server.
++        // Use a plain daemon thread instead: no plugin manager dependency, no tick thread is taken, and it ends when the server shuts down.
 +        final String windowTitle = title;
 +        final java.util.logging.Logger logger = this.getLogger();
 +        final Thread thread = new Thread(() -> {
@@ -41,13 +41,13 @@ index c81d821d19f730342faad00f03f570961802390b..f779de1b99aa030ba83cf4960ddb0d6d
                      applied = true;
                  }
              } catch (final Throwable ex) {
--                this.getLogger().warning("[YTFolia] \u6539\u7a97\u53e3\u6807\u9898\u5931\u8d25\uff1a" + ex);
-+                logger.warning("[YTFolia] \u6539\u7a97\u53e3\u6807\u9898\u5931\u8d25\uff1a" + ex);
+-                this.getLogger().warning("[YTFolia] failed to change the window title: " + ex);
++                logger.warning("[YTFolia] failed to change the window title: " + ex);
                  return;
              }
              if (applied) {
--                this.getLogger().info("[YTFolia] \u5df2\u628a\u670d\u52a1\u7aef\u7a97\u53e3\u6807\u9898\u6539\u4e3a\uff1a" + title);
-+                logger.info("[YTFolia] \u5df2\u628a\u670d\u52a1\u7aef\u7a97\u53e3\u6807\u9898\u6539\u4e3a\uff1a" + windowTitle);
+-                this.getLogger().info("[YTFolia] changed the server window title to: " + title);
++                logger.info("[YTFolia] changed the server window title to: " + windowTitle);
              }
 -        }, 3L, java.util.concurrent.TimeUnit.SECONDS);
 +        }, "YTFolia-WindowTitle");

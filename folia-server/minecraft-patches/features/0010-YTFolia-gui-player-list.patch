@@ -20,8 +20,8 @@ index f262a7c5ae4e7d56f16f5c0f4f145a2e428abbe4..916f179615ba20cf2ed4300d63adbbca
  
      private JComponent buildPlayerPanel() {
 -        JList<?> jList = new PlayerListComponent(this.server);
-+        PlayerListComponent jList = new PlayerListComponent(this.server); // YTFolia - 需要具体类型才能在关窗时停掉刷新定时器
-+        this.finalizers.add(jList::close); // YTFolia - 该面板在 Folia 上由 Swing 定时器刷新
++        PlayerListComponent jList = new PlayerListComponent(this.server); // YTFolia - the concrete type is needed so the refresh timer can be stopped when the window closes
++        this.finalizers.add(jList::close); // YTFolia - this panel is refreshed by a Swing timer on Folia
          JScrollPane jScrollPane = new JScrollPane(jList, 22, 30);
          jScrollPane.setBorder(new TitledBorder(new EtchedBorder(), "Players"));
          return jScrollPane;
@@ -39,15 +39,15 @@ index 5a8cd3e6b448a4472092690cf589bca10b142126..c6a8fb8f437c6d105bb63c8c6b681cbf
  public class PlayerListComponent extends JList<String> {
      private final MinecraftServer server;
 -    private int tickCount;
-+    private final Timer timer; // YTFolia - Folia 上 tickables 永远不会被排空，改用独立 Swing 定时器刷新
++    private final Timer timer; // YTFolia - tickables are never drained on Folia, so refresh with a dedicated Swing timer
  
      public PlayerListComponent(MinecraftServer server) {
          this.server = server;
 -        server.addTickable(this::tick);
-+        // YTFolia start - 原版写法 server.addTickable(this::tick) 在 Folia 上永远不会被调用
-+        // （MinecraftServer#tick 中排空 tickables 的循环被 if (false) 关掉），导致 GUI 的 Players 面板永远为空。
-+        // 这里与 StatsComponent 一致，改用 Swing 定时器：回调运行在 EDT 上，因此 setListData 是线程安全的。
-+        this.timer = new Timer(1000, actionEvent -> this.tick()); // 原版为每 20 tick 刷新一次，等价 1000 毫秒
++        // YTFolia start - the vanilla form server.addTickable(this::tick) is never invoked on Folia
++        // (the loop in MinecraftServer#tick that drains tickables is disabled by if (false)), so the GUI Players panel stays empty forever.
++        // Use a Swing timer here like StatsComponent: the callback runs on the EDT, so setListData is thread-safe.
++        this.timer = new Timer(1000, actionEvent -> this.tick()); // vanilla refreshes every 20 ticks, which is 1000 milliseconds
 +        this.timer.start();
 +        // YTFolia end
      }
@@ -55,7 +55,7 @@ index 5a8cd3e6b448a4472092690cf589bca10b142126..c6a8fb8f437c6d105bb63c8c6b681cbf
      public void tick() {
 -        if (this.tickCount++ % 20 == 0) {
 -            Vector<String> list = new Vector<>();
-+        // YTFolia start - getPlayers() 返回的是活列表，玩家可能在其它区域线程上线/下线，取快照失败就跳过这一轮
++        // YTFolia start - getPlayers() returns a live list and players may log in or out on other region threads, so skip this round when the snapshot fails
 +        Vector<String> list = new Vector<>();
  
 +        try {
@@ -72,7 +72,7 @@ index 5a8cd3e6b448a4472092690cf589bca10b142126..c6a8fb8f437c6d105bb63c8c6b681cbf
 +        // YTFolia end
 +    }
 +
-+    // YTFolia start - 关闭窗口时停掉定时器
++    // YTFolia start - stop the timer when the window closes
 +    public void close() {
 +        this.timer.stop();
      }

@@ -18,9 +18,9 @@ index f779de1b99aa030ba83cf4960ddb0d6def9c9dfe..86d383c30ac0eeaa6ea7f73b9456ed76
 -                Thread.currentThread().interrupt();
 -                return;
 -            }
-+            // 轮询等待原版 GUI 窗口出现，最多 30 秒。
-+            // 以前是固定 sleep 3 秒再找一次：启动比 3 秒慢的时候窗口还没建出来，
-+            // 结果静默放弃、标题永远改不掉（而且日志里一个字都不说）。
++            // Poll for the vanilla GUI window to appear, for up to 30 seconds.
++            // This used to sleep a fixed 3 seconds and look once: when startup was slower than 3 seconds the window did not exist yet,
++            // so it silently gave up and the title was never changed (and nothing at all was logged).
 +            final long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30L);
              boolean applied = false;
 -            try {
@@ -43,7 +43,7 @@ index f779de1b99aa030ba83cf4960ddb0d6def9c9dfe..86d383c30ac0eeaa6ea7f73b9456ed76
 -                    if (!"Minecraft server".equals(window.getName())) {
 -                        continue;
 +                } catch (final Throwable ex) {
-+                    logger.warning("[YTFolia] \u6539\u7a97\u53e3\u6807\u9898\u5931\u8d25\uff1a" + ex);
++                    logger.warning("[YTFolia] failed to change the window title: " + ex);
 +                    return;
 +                }
 +                if (!applied) {
@@ -58,13 +58,13 @@ index f779de1b99aa030ba83cf4960ddb0d6def9c9dfe..86d383c30ac0eeaa6ea7f73b9456ed76
 -                    applied = true;
                  }
 -            } catch (final Throwable ex) {
--                logger.warning("[YTFolia] \u6539\u7a97\u53e3\u6807\u9898\u5931\u8d25\uff1a" + ex);
+-                logger.warning("[YTFolia] failed to change the window title: " + ex);
 -                return;
              }
              if (applied) {
-                 logger.info("[YTFolia] \u5df2\u628a\u670d\u52a1\u7aef\u7a97\u53e3\u6807\u9898\u6539\u4e3a\uff1a" + windowTitle);
+                 logger.info("[YTFolia] changed the server window title to: " + windowTitle);
 +            } else {
-+                logger.warning("[YTFolia] \u7b49\u5f85 GUI \u7a97\u53e3\u8d85\u65f6\uff0830 \u79d2\uff09\uff0c\u7a97\u53e3\u6807\u9898\u672a\u4fee\u6539\uff0c\u670d\u52a1\u7aef\u53ef\u80fd\u662f\u7528 --nogui \u6216\u65e0\u754c\u9762\u65b9\u5f0f\u542f\u52a8\u7684\u3002");
++                logger.warning("[YTFolia] Timed out after 30 seconds waiting for the GUI window; the window title was not changed. The server was probably started with --nogui or in headless mode.");
              }
          }, "YTFolia-WindowTitle");
          thread.setDaemon(true);

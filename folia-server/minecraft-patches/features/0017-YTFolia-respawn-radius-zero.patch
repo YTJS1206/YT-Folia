@@ -1,15 +1,15 @@
 From 000000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ytsj <ytsj@localhost>
 Date: Thu, 04 Dec 2026 21:55:00 +0800
-Subject: [PATCH] YTFolia: 修复 respawn_radius=0 时 /setworldspawn 坐标被忽略、
- 强制在初始出生点复活
+Subject: [PATCH] YTFolia: fix /setworldspawn coordinates being ignored when
+ respawn_radius=0, forcing respawn at the initial spawn point
 
-respawn_radius 设为 0 时，getRandomSpawn 的退化区间分支（amountX < 1.0）会回退到
-世界边界中心（默认世界即 0,0 附近），导致新玩家登录与无床死亡复活路径忽略
-/setworldspawn 新设置的坐标，玩家被强制回到服务器初始世界出生点。
+When respawn_radius is 0, the degenerate range branch (amountX < 1.0) of getRandomSpawn falls
+back to the world border center (near 0,0 in the default world), so the new player login and the
+no-bed death respawn path ignore the new /setworldspawn coordinates and force players back to the server's initial world spawn point.
 
-此处移植 Folia 26.3 上游的同一修复：radius 为 0 时直接使用 RespawnData 坐标，
-表面高度仍会在该列 ±5 块范围内自动搜索。
+This ports the same fix from Folia 26.3 upstream: when the radius is 0, use the RespawnData
+coordinates directly; the surface height is still searched automatically within +/-5 blocks of that column.
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
 index 6fa227b..8baeb91 100644
@@ -19,7 +19,7 @@ index 6fa227b..8baeb91 100644
      private static BlockPos getRandomSpawn(ServerLevel world, net.minecraft.util.RandomSource random) {
          BlockPos spawn = world.getLevelData().getRespawnData().pos();
          double radius = Math.max(0.0, world.getGameRules().get(GameRules.RESPAWN_RADIUS).doubleValue());
-+        // YTFolia start - respawn_radius 为 0 时直接使用 /setworldspawn 坐标，避免退化到世界边界中心（初始出生点）
++        // YTFolia start - with respawn_radius 0 use the /setworldspawn coordinates directly, instead of falling back to the world border center (the initial spawn point)
 +        if (radius <= 0.0) {
 +            return spawn;
 +        }
