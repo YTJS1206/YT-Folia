@@ -1,0 +1,142 @@
+From: YTFolia <ytsj1206@users.noreply.github.com>
+Subject: [PATCH] YTFolia: 生电机器开关（配置项 + 读取类）
+
+在 YTFolia.properties 里新增生电机器开关，默认关闭，行为与 Folia 原版一致：
+  redstone-machines-enabled            总开关
+  redstone-machine-carpet-duplicator   刷地毯机
+  redstone-machine-bedrock-breaking    破基岩机
+  redstone-machine-headless-piston     无头活塞
+
+新增 YTFoliaRedstone 负责读取这些开关，供活塞与方块更新代码查询。
+diff --git a/src/main/java/io/papermc/paper/configuration/YTFoliaRedstone.java b/src/main/java/io/papermc/paper/configuration/YTFoliaRedstone.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/io/papermc/paper/configuration/YTFoliaRedstone.java
+@@ -0,0 +1,77 @@
++package io.papermc.paper.configuration;
++
++import java.io.File;
++import java.io.Reader;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.util.Properties;
++
++/**
++ * YT：生电机器支持开关。
++ *
++ * <p>从服务端根目录的 YTFolia.properties 读取，只在第一次被引用时读一次。
++ * 总开关不开时，所有行为都保持 Folia 原样。
++ */
++public final class YTFoliaRedstone {
++
++    private YTFoliaRedstone() {
++    }
++
++    /** 总开关。 */
++    public static final boolean ENABLED;
++
++    /** 刷地毯机。 */
++    public static final boolean CARPET_DUPLICATOR;
++
++    /** 破基岩机。 */
++    public static final boolean BEDROCK_BREAKING;
++
++    /** 无头活塞。 */
++    public static final boolean HEADLESS_PISTON;
++
++    /**
++     * 跨区域方块更新是否转发到目标区域。
++     * 刷地毯机依赖方块更新（地毯失去支撑要掉落），跨区域时原版 Folia 会直接丢弃。
++     */
++    public static final boolean CROSS_REGION_UPDATES;
++
++    /**
++     * 活塞是否使用原版 gameTime 语义。
++     * Folia 把活塞的 lastTicked 换成了区域自己的 redstoneGameTime，
++     * 破基岩和无头活塞这类依赖「移动中的活塞」判定的玩法会因此失效。
++     */
++    public static final boolean PISTON_VANILLA_TIMING;
++
++    static {
++        boolean enabled = false;
++        boolean carpet = true;
++        boolean bedrock = true;
++        boolean headless = true;
++        try {
++            final File file = new File(System.getProperty("user.dir"), "YTFolia.properties");
++            if (file.isFile()) {
++                final Properties properties = new Properties();
++                try (final Reader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
++                    properties.load(reader);
++                }
++                enabled = bool(properties, "redstone-machines-enabled", false);
++                carpet = bool(properties, "redstone-machine-carpet-duplicator", true);
++                bedrock = bool(properties, "redstone-machine-bedrock-breaking", true);
++                headless = bool(properties, "redstone-machine-headless-piston", true);
++            }
++        } catch (final Throwable ignored) {
++            // 读失败就当作全关，保持 Folia 原样，绝不影响启动
++        }
++        ENABLED = enabled;
++        CARPET_DUPLICATOR = enabled && carpet;
++        BEDROCK_BREAKING = enabled && bedrock;
++        HEADLESS_PISTON = enabled && headless;
++        CROSS_REGION_UPDATES = CARPET_DUPLICATOR;
++        PISTON_VANILLA_TIMING = BEDROCK_BREAKING || HEADLESS_PISTON;
++    }
++
++    private static boolean bool(final Properties properties, final String key, final boolean fallback) {
++        final String raw = properties.getProperty(key);
++        return raw == null ? fallback : Boolean.parseBoolean(raw.trim());
++    }
++}
+
+diff --git a/src/main/resources/YTFolia.properties b/src/main/resources/YTFolia.properties
+--- a/src/main/resources/YTFolia.properties
++++ b/src/main/resources/YTFolia.properties
+@@ -75,3 +75,45 @@ window-title=ytfolia
+ #     - 已经没有 /regionmspt 命令了
+ #     - 也没有动作栏显示、没有区域边界粒子
+ #     - 本文件里不再有与区域 MSPT 相关的可调项
++
++# -------------------------------------------------------------------
++# 生电机器支持
++# -------------------------------------------------------------------
++# 说明：
++#   Folia 是按区域分线程 tick 的，为了让线程不出错，它把很多东西关掉了：
++#     · 落到别的区域里的方块更新直接丢弃（红石、活塞、方块失去支撑掉落等）
++#     · 活塞「移动中的方块」用的是区域自己的计时器，不是原版世界时间
++#   这两点会让一部分生电机器失效，典型表现：
++#     · 刷地毯机：活塞推了地毯，但地毯不掉落
++#     · 破基岩机：流程走一半就断
++#     · 无头活塞：卡不出来
++#
++#   下面的开关就是把这些行为按需还原成原版。总开关不开时，服务端完全保持
++#   Folia 原样，性能最省。
++#
++# 代价：
++#   打开后跨区域的方块更新要排到对方区域去执行，会多一次调度开销，
++#   极端情况下跨区域红石会比原版晚 1 tick 生效。区域切得越碎越明显。
++#   建议只开你实际用到的机器，不要全开。
++#
++# 修改后重启服务器生效。
++# -------------------------------------------------------------------
++
++# 生电机器总开关
++#   false = 完全按 Folia 原样（默认，最省性能）
++#   true  = 下面的分项开关才会生效
++redstone-machines-enabled=false
++
++# 刷地毯机
++#   原理：地毯被推到没有支撑的位置时要掉落，这依赖方块更新。
++#   打开后跨区域的方块更新会转发到目标区域，不再被丢弃。
++redstone-machine-carpet-duplicator=true
++
++# 破基岩机
++#   原理：依赖「移动中的活塞」判定和精确的方块更新时序。
++#   打开后活塞改用原版世界时间，和单机/Paper 一致。
++redstone-machine-bedrock-breaking=true
++
++# 无头活塞
++#   原理：同破基岩机，靠活塞头与活塞基座的状态判定。
++redstone-machine-headless-piston=true

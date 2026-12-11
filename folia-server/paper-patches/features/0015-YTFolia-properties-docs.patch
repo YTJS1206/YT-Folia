@@ -1,0 +1,34 @@
+From: YTFolia <ytsj1206@users.noreply.github.com>
+Subject: [PATCH] YTFolia: 补充区域 MSPT 接口说明
+
+在 YTFolia.properties 里补上区域 MSPT / TPS / 负载占位符的说明，
+方便以后查这几个数字是怎么来的。
+diff --git a/src/main/resources/YTFolia.properties b/src/main/resources/YTFolia.properties
+index c69b6b1..a056998 100644
+--- a/src/main/resources/YTFolia.properties
++++ b/src/main/resources/YTFolia.properties
+@@ -111,3 +111,24 @@ region-mspt-show-border=true
+ # 建议：48（默认）看得比较舒服；嫌密就调小到 32，想看得更远就调大到 64/96。
+ region-mspt-border-radius=48
+ 
++# -------------------------------------------------------------------
++# 区域 MSPT 数据接口（给插件用）
++# -------------------------------------------------------------------
++# 说明：
++#   Folia 是区域化多线程：每个区域（Region）由自己的线程 tick，
++#   各区域的 MSPT 完全不同，所以看全服平均的 /mspt、/tps 意义不大，
++#   想知道玩家脚下这块地方卡不卡，要看「所在区域」的数字。
++#
++#   这些数字现在由 YTtab 插件显示（玩家列表 / 聊天前缀等，用占位符）：
++#       %yttab_region_mspt%    区域 MSPT（两位小数）
++#       %yttab_region_tps%     区域 TPS
++#       %yttab_region_load%    区域负载百分比
++#       %yttab_region_id%      区域编号
++#
++#   服务端这边只在 io.papermc.paper.threadedregions.YTFoliaTab 里提供一个只读方法
++#   currentRegionInfo()，由插件反射调用；刷新频率和显示位置都由插件决定。
++#
++#   因此：
++#     - 已经没有 /regionmspt 命令了
++#     - 也没有动作栏显示、没有区域边界粒子
++#     - 本文件里不再有与区域 MSPT 相关的可调项

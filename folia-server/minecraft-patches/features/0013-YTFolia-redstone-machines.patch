@@ -1,0 +1,153 @@
+From: YTFolia <ytsj1206@users.noreply.github.com>
+Subject: [PATCH] YTFolia: 生电机器支持（活塞原版时序 + 跨区域方块更新转发）
+
+Folia 为了线程安全关掉了两样东西，导致部分生电机器失效：
+  1) 落在别的区域里的方块更新被静默丢弃（0004 补丁）
+  2) 活塞「移动中的方块」用区域自己的 redstoneGameTime，不是原版世界时间
+
+这里按 YTFolia.properties 里的开关（redstone-machines-enabled 及分项）决定是否还原：
+  · 破基岩机 / 无头活塞 -> 活塞改用原版 gameTime
+  · 刷地毯机           -> 跨区域方块更新改为转发到目标区域，而不是丢弃
+
+总开关关闭时行为与 Folia 原版完全一致。
+diff --git a/net/minecraft/world/level/block/piston/PistonBaseBlock.java b/net/minecraft/world/level/block/piston/PistonBaseBlock.java
+--- a/net/minecraft/world/level/block/piston/PistonBaseBlock.java
++++ b/net/minecraft/world/level/block/piston/PistonBaseBlock.java
+@@ -117,7 +117,7 @@ public class PistonBaseBlock extends DirectionalBlock {
+                 && pistonMovingBlockEntity.isExtending()
+                 && (
+                     pistonMovingBlockEntity.getProgress(0.0F) < 0.5F
+-                        || level.getRedstoneGameTime() == pistonMovingBlockEntity.getLastTicked() // Folia - region threading
++                        || (io.papermc.paper.configuration.YTFoliaRedstone.PISTON_VANILLA_TIMING ? level.getGameTime() : level.getRedstoneGameTime()) == pistonMovingBlockEntity.getLastTicked() // YTFolia - 生电机器：破基岩/无头活塞要原版时序
+                         || ((ServerLevel)level).isHandlingTick()
+                 )) {
+                 i = 2;
+diff --git a/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java b/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java
+--- a/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java
++++ b/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java
+@@ -52,7 +52,7 @@ public class PistonMovingBlockEntity extends BlockEntity {
+     public void updateTicks(long fromTickOffset, long fromRedstoneTimeOffset) {
+         super.updateTicks(fromTickOffset, fromRedstoneTimeOffset);
+         if (this.lastTicked != Long.MIN_VALUE) {
+-            this.lastTicked += fromRedstoneTimeOffset;
++            this.lastTicked += io.papermc.paper.configuration.YTFoliaRedstone.PISTON_VANILLA_TIMING ? fromTickOffset : fromRedstoneTimeOffset; // YTFolia - 生电机器：跟着上面用的时钟走
+         }
+     }
+     // Folia end - region threading
+@@ -312,7 +312,7 @@ public class PistonMovingBlockEntity extends BlockEntity {
+     }
+ 
+     public static void tick(Level level, BlockPos pos, BlockState state, PistonMovingBlockEntity blockEntity) {
+-        blockEntity.lastTicked = level.getRedstoneGameTime(); // Folia - region threading
++        blockEntity.lastTicked = io.papermc.paper.configuration.YTFoliaRedstone.PISTON_VANILLA_TIMING ? level.getGameTime() : level.getRedstoneGameTime(); // YTFolia - 生电机器：破基岩/无头活塞要原版时序
+         blockEntity.progressO = blockEntity.progress;
+         if (blockEntity.progressO >= 1.0F) {
+             if (level.isClientSide() && blockEntity.deathTicks < 5) {
+diff --git a/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java b/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
+--- a/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
++++ b/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
+@@ -148,6 +148,17 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+             }
+ 
+             NeighborUpdater.executeUpdate(level, blockState, blockPos, this.sourceBlock, orientation, false, this.sourcePos); // Paper - Add source block to BlockPhysicsEvent
++            } else { // YTFolia - 生电机器：跨区域时转发到目标区域
++            io.papermc.paper.threadedregions.YTFoliaRedstoneForwarder.forwardIfNeeded(level, blockPos, () -> {
++                BlockState forwardedState = level.getBlockState(blockPos);
++                Orientation forwardedOrientation = null;
++                if (level.enabledFeatures().contains(FeatureFlags.REDSTONE_EXPERIMENTS)) {
++                    forwardedOrientation = ExperimentalRedstoneUtils.initialOrientation(
++                        level, this.skipDirection == null ? null : this.skipDirection.getOpposite(), null
++                    ).withFront(direction);
++                }
++                NeighborUpdater.executeUpdate(level, forwardedState, blockPos, this.sourceBlock, forwardedOrientation, false, this.sourcePos);
++            });
+             } // Folia - block updates in unloaded chunks
+             if (this.idx < NeighborUpdater.UPDATE_ORDER.length && NeighborUpdater.UPDATE_ORDER[this.idx] == this.skipDirection) {
+                 this.idx++;
+@@ -179,6 +190,8 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+         public boolean runNext(Level level) {
+             if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, this.pos, 16) && level.getChunkIfLoaded(this.pos) != null) { // Folia - block updates in unloaded chunks
+             NeighborUpdater.executeShapeUpdate(level, this.direction, this.pos, this.neighborPos, this.neighborState, this.updateFlags, this.updateLimit);
++            } else { // YTFolia - 生电机器：跨区域时转发到目标区域，而不是直接丢掉
++            io.papermc.paper.threadedregions.YTFoliaRedstoneForwarder.forwardIfNeeded(level, this.pos, () -> NeighborUpdater.executeShapeUpdate(level, this.direction, this.pos, this.neighborPos, this.neighborState, this.updateFlags, this.updateLimit));
+             } // Folia - block updates in unloaded chunks
+             return false;
+         }
+@@ -194,6 +207,10 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+         public boolean runNext(Level level) {
+             BlockState blockState = !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, this.pos, 16) ? null : level.getBlockStateIfLoaded(this.pos); // Folia - block updates in unloaded chunks
+             if (blockState != null) NeighborUpdater.executeUpdate(level, blockState, this.pos, this.block, this.orientation, false);
++            else io.papermc.paper.threadedregions.YTFoliaRedstoneForwarder.forwardIfNeeded(level, this.pos, () -> { // YTFolia - 生电机器：跨区域转发
++                BlockState forwarded = level.getBlockStateIfLoaded(this.pos);
++                if (forwarded != null) NeighborUpdater.executeUpdate(level, forwarded, this.pos, this.block, this.orientation, false);
++            });
+             return false;
+         }
+ 
+diff --git a/io/papermc/paper/threadedregions/YTFoliaRedstoneForwarder.java b/io/papermc/paper/threadedregions/YTFoliaRedstoneForwarder.java
+new file mode 100644
+--- /dev/null
++++ b/io/papermc/paper/threadedregions/YTFoliaRedstoneForwarder.java
+@@ -0,0 +1,62 @@
++package io.papermc.paper.threadedregions;
++
++import ca.spottedleaf.moonrise.common.util.TickThread;
++import io.papermc.paper.configuration.YTFoliaRedstone;
++import net.minecraft.core.BlockPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.level.Level;
++
++/**
++ * YT：把「跨区域」的方块更新转发到目标方块所在的区域线程，而不是像原版 Folia 那样直接丢掉。
++ *
++ * <p>Folia 的 0004 补丁为了防止线程检查失败，把所有落在别的区域里的方块更新都静默跳过了。
++ * 后果是红石线、活塞、地毯失去支撑掉落这类逻辑只要跨过区域边界就不动作。
++ *
++ * <p>这里改成：不在本区域但区块已加载的，排一个任务到目标区域去执行，效果等于「晚一点生效」。
++ * 只在 YTFolia.properties 里打开了对应生电机器开关时才会走到这里。
++ *
++ * <p>用 ThreadLocal 深度计数防止两个区域互相转发形成死循环。
++ */
++public final class YTFoliaRedstoneForwarder {
++
++    private static final ThreadLocal<Integer> DEPTH = ThreadLocal.withInitial(() -> 0);
++
++    private YTFoliaRedstoneForwarder() {
++    }
++
++    /**
++     * 需要转发就排任务并返回 true（调用方应跳过本地执行）。
++     *
++     * @param level 世界
++     * @param pos   目标方块位置
++     * @param task  要执行的动作，会在目标区域线程上跑
++     */
++    public static boolean forwardIfNeeded(final Level level, final BlockPos pos, final Runnable task) {
++        if (!YTFoliaRedstone.CROSS_REGION_UPDATES) {
++            return false;
++        }
++        if (!(level instanceof final ServerLevel serverLevel)) {
++            return false;
++        }
++        if (TickThread.isTickThreadFor(level, pos, 16)) {
++            return false; // 本区域，正常同步执行
++        }
++        if (DEPTH.get() > 0) {
++            return false; // 已经是被转发过来的更新，不再往外转，避免来回弹
++        }
++        if (serverLevel.getChunkIfLoaded(pos) == null) {
++            return false; // 区块没加载，保持 Folia 的丢弃行为
++        }
++        RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
++            serverLevel, pos.getX() >> 4, pos.getZ() >> 4, () -> {
++                DEPTH.set(DEPTH.get() + 1);
++                try {
++                    task.run();
++                } finally {
++                    DEPTH.set(DEPTH.get() - 1);
++                }
++            }
++        );
++        return true;
++    }
++}

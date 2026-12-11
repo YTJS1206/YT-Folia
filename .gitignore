@@ -14,3 +14,7 @@ build
 /paper-api-generator
 
 .idea/
+
+# YTFolia local build output
+/YTFolia服务端/
+/编译产物/

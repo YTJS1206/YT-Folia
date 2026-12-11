@@ -1,231 +1,115 @@
-<div align=center>
-    <img src="./folia.png">
-    <br /><br />
-    <p>Fork of <a href="https://github.com/PaperMC/Paper">Paper</a> which adds regionised multithreading to the dedicated server.</p>
-</div>
+# YTFolia（1.21.11，中文版）
 
-## Overview
+基于 [PaperMC/Folia](https://github.com/PaperMC/Folia) ver/1.21.11 的自用分支。
+Folia 本身把「区域化多线程」做得很好，但它是按英文服 + 纯原版功能设计的：
+很多中文服需要的东西（中文配置文件名、中文玩家名、生电机器、/regionmspt 这类
+按区域看负载的指令）在 Folia 上要么被禁掉、要么直接报线程错误。
+这个分支就是把这些补回来，并修掉几个上游 GUI / 指令相关的 bug。
 
-Folia groups nearby loaded chunks to form an "independent region."
-See [the PaperMC documentation](https://docs.papermc.io/folia/reference/region-logic) for exact details on how Folia
-will group nearby chunks.
-Each independent region has its own tick loop, which is ticked at the
-regular Minecraft tickrate (20TPS). The tick loops are executed
-on a thread pool in parallel. There is no main thread anymore, 
-as each region effectively has its own "main thread" that executes
-the entire tick loop.
+英文版在分支 ver/1.21.11-en。
 
-For a server with many spread out players, Folia will create many
-spread out regions and tick them all in parallel on a configurable sized
-threadpool. Thus, Folia should scale well for servers like this.
+## 运行环境
 
-Folia is also its own project, this will not be merged into Paper
-for the foreseeable future. 
+- Java 21 或更高版本（构建和运行都是 Java 21）。
+- 不加 nogui 启动才会有服务端 GUI 窗口，窗口标题自定义只对 GUI 生效。
 
-A more detailed but abstract overview: [Project overview](https://docs.papermc.io/folia/reference/overview).
+启动示例：
 
-## FAQ
+    java -Xms4G -Xmx8G -jar YTFolia-1.21.11-zh.jar
 
-### What server types can benefit from Folia?
-Server types that naturally spread players out, 
-like skyblock or SMP, will benefit the most from Folia. The server
-should have a sizeable player count, too.
+首次启动会自动生成 YTFolia.properties 和中文名配置文件。
 
-### What hardware will Folia run best on?
-Ideally, at least 16 _cores_ (not threads).
+## 快速开始
 
-### How to best configure Folia?
-First, it is recommended that the world is pre-generated so that the number
-of chunk system worker threads required is reduced greatly.
+1. 到 Releases 页面下载 YTFolia-1.21.11-zh.jar。
+2. 放到一个空目录，按上面的命令启动。
+3. 想改服务端行为，改根目录的 YTFolia.properties；想改 Paper 配置，改
+   config/全局配置.yml、config/世界默认配置.yml，以及各世界文件夹里的世界配置.yml。
 
-The following is a _very rough_ estimation based off of the testing
-done before Folia was released on the test server we ran that
-had ~330 players peak. So, it is not exact and will require further tuning - 
-just take it as a starting point.
+## 配置文件
 
-The total number of cores on the machine available should be 
-taken into account. Then, allocate threads for: 
-- netty IO :~4 per 200-300 players
-- chunk system io threads: ~3 per 200-300 players
-- chunk system workers if pre-generated, ~2 per 200-300 players
-- There is no best guess for chunk system workers if not pre-generated, as
-  on the test server we ran we gave 16 threads but chunk generation was still
-  slow at ~300 players.
-- GC Settings: ???? But, GC settings _do_ allocate concurrent threads, and you need
-  to know exactly how many. This is typically through the `-XX:ConcGCThreads=n` flag. Do not
-  confuse this flag with `-XX:ParallelGCThreads=n`, as parallel GC threads only run when
-  the application is paused by GC and as such should not be taken into account.
+### YTFolia.properties（中文注释）
 
-After all of that allocation, the remaining cores on the system until 80%
-allocation (total threads allocated < 80% of cpus available) can be
-allocated to tickthreads (under global config, threaded-regions.threads). 
+- window-title：服务端 GUI 窗口标题，支持中文，默认 ytfolia 表示保持原版。
+- allow-non-ascii-names：是否允许中文等非 ASCII 玩家名，默认 false。
+- region-mspt-refresh-ticks / region-mspt-show-border / region-mspt-border-radius：
+  /regionmspt 的刷新间隔、是否画区域边界粒子、边界绘制半径。
+- redstone-machines-enabled 及三个分项：生电机器支持总开关和小开关。
 
-The reason you should not allocate more than 80% of the cores is due to the
-fact that plugins or even the server may make use of additional threads 
-that you cannot configure or even predict.
+### Paper 配置文件（已改成中文名）
 
-Additionally, the above is all a rough guess based on player count, but
-it is very likely that the thread allocation will not be ideal, and you 
-will need to tune it based on usage of the threads that you end up seeing.
+- config/全局配置.yml（对应上游 paper-global.yml）
+- config/世界默认配置.yml（对应上游 paper-world-defaults.yml）
+- 每个世界文件夹里的世界配置.yml（对应上游 <世界名>/paper-world.yml）
 
-## Plugin compatibility
+旧存档里如果还是英文名，首次启动会自动改名成中文名，不会覆盖已经手改过的中文配置。
 
-There is no more main thread. I expect _every_ single plugin
-that exists to require _some_ level of modification to function
-in Folia. Additionally, multithreading of _any kind_ introduces
-possible race conditions in plugin held data - so, there are bound
-to be changes that need to be made.
+## 功能清单
 
-So, have your expectations for compatibility at 0.
+1. 窗口标题自定义：YTFolia.properties 的 window-title，支持中文。
+2. 中文配置文件：全局配置.yml / 世界默认配置.yml / 世界配置.yml，旧英文名自动迁移。
+3. 服务端 GUI 修复：Players 面板不再永远为空；Avg tick(MSPT) 和 TPS 显示真实数值。
+4. 计分板解锁：跨区域操作计分板不再抛线程错误。
+5. 生电机器：刷地毯机、破基岩机、无头活塞（跨区域方块更新转发 + 活塞原版时序），
+   在 YTFolia.properties 里按需开关，默认关闭。
+6. 区域 MSPT：
+   - /regionmspt 在动作栏显示玩家所在区域的 MSPT、TPS、负载、区域编号、区块数、
+     玩家数、实体数，并用金色粒子画出区域边界（脚下区块另用青色描一圈）。
+   - GUI 玩家列表页也带区域信息。
+   - 对外提供 YTFoliaTab 占位符接口（%yttab_region_mspt% 等），给 YTtab 插件用。
+7. /save-all 与 /save-all flush 的区域线程安全实现，多线程下不会报线程错误，
+   flush 会等写入完成。
+8. 恢复 23 条被 Folia 上游禁用的原版指令：
+   bossbar、clone、compute、data、datapack、debug、dialog、function、item、loot、
+   reload、return、schedule、scoreboard、spectate、spreadplayers、tag、team、teammsg、
+   test、tick、trigger、waypoint。
+9. 控制台执行需要世界上下文的指令时，自动排到指令源坐标所在区域线程执行，
+   不再因为全局线程拿不到世界数据而空指针崩服。
+10. 命令方块恢复执行：Folia 上游把命令方块的执行禁掉了，这里恢复。
+11. /debug、/reload 崩溃防护：Folia 不支持原版时间分析和数据包重载，
+    现在给中文提示而不是抛异常崩服。
+12. 中文玩家名：allow-non-ascii-names=true 时可以进服（默认关闭，保持原版校验）。
+13. 出生点行为（/setworldspawn 精确复活点）：
+    - 执行 /setworldspawn 后自动把本世界 respawn_radius 设为 0，并提示已设置。
+    - respawn_radius=0 时，新玩家登录与无床复活严格使用 /setworldspawn 的坐标和高度。
+    - /setworldspawn 记录执行者朝向，复活后面向该方向（控制台执行记 0.0, 0.0）。
+14. /tick freeze 真正生效：上游漏掉了冻结状态的每 tick 更新，这里补上，
+    冻结后生物 AI、箭、掉落物都会真正停住，/tick unfreeze、/tick step 正常。
+15. 世界卸载与创建：区域化实现下卸载世界、运行时创建世界不再直接抛
+    UnsupportedOperationException。
 
-## API plans
+## 和上游 Folia 的关系
 
-Currently, there is a lot of API that relies on the main thread. 
-I expect basically zero plugins that are compatible with Paper to 
-be compatible with Folia. However, there are plans to add API that 
-would allow Folia plugins to be compatible with Paper.
+源码树是 Folia ver/1.21.11 加下面这些自有补丁，其余全部是上游内容：
 
-For example, the Bukkit Scheduler. The Bukkit Scheduler inherently
-relies on a single main thread. Folia's RegionScheduler and Folia's
-EntityScheduler allow scheduling of tasks to the "next tick" of whatever
-region "owns" either a location or an entity. These could be implemented
-on regular Paper, except they schedule to the main thread - in both cases,
-the execution of the task will occur on the thread that "owns" the
-location or entity. This concept applies in general, as the current Paper
-(single threaded) can be viewed as one giant "region" that encompasses
-all chunks in all worlds. 
+- folia-server/minecraft-patches/features/0009 到 0019
+- folia-server/paper-patches/features/0008 到 0016
 
-It is not yet decided whether to add this API to Paper itself directly
-or to Paperlib.
+其中 0001 到 0008（minecraft）和 0001 到 0007（paper）是上游 Folia 自带的补丁，
+没有改动。图标、README、构建脚本等是仓库层面的改动，不影响服务端行为。
 
-### The new rules
+## 从源码编译
 
-First, Folia breaks many plugins. To aid users in figuring out which
-plugins work, only plugins that have been explicitly marked by the
-author(s) to work with Folia will be loaded. By placing
-"folia-supported: true" into the plugin's plugin.yml, plugin authors
-can mark their plugin as compatible with regionised multithreading.
+需要 Java 21，并且机器能访问 GitHub 和 PaperMC 的 Maven 仓库。
+两步要分开执行（合成一条命令会触发 Gradle 9 对嵌套构建依赖的校验而失败）：
 
-The other important rule is that the regions tick in _parallel_, and not 
-_concurrently_. They do not share data, they do not expect to share data,
-and sharing of data _will_ cause data corruption. 
-Code that is running in one region under no circumstance can 
-be accessing or modifying data that is in another region. Just 
-because multithreading is in the name, it doesn't mean that everything 
-is now thread-safe. In fact, there are only a _few_ things that were 
-made thread-safe to make this happen. As time goes on, the number 
-of thread context checks will only grow, even _if_ it comes at a 
-performance penalty - _nobody_ is going to use or develop for a 
-server platform that is buggy as hell, and the only way to 
-prevent and find these bugs is to make bad accesses fail _hard_ at the 
-source of the bad access.
+    set JAVA_HOME=C:\Program Files\Java\jdk-21
+    gradlew.bat applyAllPatches
+    gradlew.bat createMojmapPaperclipJar
 
-This means that Folia compatible plugins need to take advantage of 
-API like the RegionScheduler and the EntityScheduler to ensure 
-their code is running on the correct thread context.
+产物在 folia-server/build/libs/ 下的 folia-paperclip-*-mojmap.jar。
 
-In general, it is safe to assume that a region owns chunk data
-in an approximate 8 chunks from the source of an event (i.e. player
-breaks block, can probably access 8 chunks around that block). But,
-this is not guaranteed - plugins should take advantage of upcoming
-thread-check API to ensure correct behavior.
+Linux / macOS 用 ./gradlew 即可。
 
-The only guarantee of thread-safety comes from the fact that a
-single region owns data in certain chunks - and if that region is
-ticking, then it has full access to that data. This data is 
-specifically entity/chunk/poi data, and is entirely unrelated
-to **ANY** plugin data.
+## 已知限制
 
-Normal multithreading rules apply to data that plugins store/access
-their own data or another plugin's - events/commands/etc. are called 
-in _parallel_ because regions are ticking in _parallel_ (we CANNOT 
-call them in a synchronous fashion, as this opens up deadlock issues 
-and would handicap performance). There are no easy ways out of this, 
-it depends solely on what data is being accessed. Sometimes a 
-concurrent collection (like ConcurrentHashMap) is enough, and often a 
-concurrent collection used carelessly will only _hide_ threading 
-issues, which then become near impossible to debug.
+- 控制台（含 RCON）执行 clone、data、item、loot、tag、function、schedule、return、
+  spectate、spreadplayers、trigger、test、dialog、waypoint 这些需要世界上下文的指令时，
+  会排到出生点所在区域线程执行，RCON 回显可能为空；游戏内玩家执行回显正常。
+- /debug 在 Folia 下没有原版时间分析，请用 /profiler 或 /perf。
+- /reload 不支持重载数据包和配方，只重载插件请用 /bukkit:reload。
+- 跨区域方块更新转发打开后，极端情况下跨区域红石会比原版晚 1 tick 生效。
 
-### Current API additions
+## 许可
 
-To properly understand API additions, please read
-[Project overview](https://docs.papermc.io/folia/reference/overview).
-
-- RegionScheduler, AsyncScheduler, GlobalRegionScheduler, and EntityScheduler 
-  acting as a replacement for  the BukkitScheduler.
-  The entity scheduler is retrieved via Entity#getScheduler, and the
-  rest of the schedulers can be retrieved from the Bukkit/Server classes.
-- Bukkit#isOwnedByCurrentRegion to test if the current ticking region
-  owns positions/entities
-
-### Thread contexts for API
-
-To properly understand API additions, please read
-[Project overview](https://docs.papermc.io/folia/reference/overview).
-
-General rules of thumb:
-
-1. Commands for entities/players are called on the region which owns
-the entity/player. Console commands are executed on the global region.
-
-2. Events involving a single entity (i.e player breaks/places block) are
-called on the region owning entity. Events involving actions on an entity
-(such as entity damage) are invoked on the region owning the target entity.
-
-3. The async modifier for events is deprecated - all events
-fired from regions or the global region are considered _synchronous_, 
-even though there is no main thread anymore. 
-
-### Current broken API
-
-- Most API that interacts with portals / respawning players / some
-  player login API is broken.
-- ALL scoreboard API is considered broken (this is global state that
-  I've not figured out how to properly implement yet)
-- World loading/unloading
-- Entity#teleport. This will NEVER UNDER ANY CIRCUMSTANCE come back, 
-  use teleportAsync
-- Could be more
-
-### Planned API additions
-
-- Proper asynchronous events. This would allow the result of an event
-  to be completed later, on a different thread context. This is required
-  to implement some things like spawn position select, as asynchronous
-  chunk loads are required when accessing chunk data out-of-region.
-- World loading/unloading
-- More to come here
-
-### Planned API changes
-
-- Super aggressive thread checks across the board. This is absolutely
-  required to prevent plugin devs from shipping code that may randomly
-  break random parts of the server in entirely _undiagnosable_ manners.
-- More to come here
-
-### Maven information
-* Maven Repo (for folia-api):
-```xml
-<repository>
-    <id>papermc</id>
-    <url>https://repo.papermc.io/repository/maven-public/</url>
-</repository>
-```
-* Artifact Information:
-```xml
-<dependency>
-    <groupId>dev.folia</groupId>
-    <artifactId>folia-api</artifactId>
-    <version>1.20.1-R0.1-SNAPSHOT</version>
-    <scope>provided</scope>
-</dependency>
- ```
-
-
-## License
-The PATCHES-LICENSE file describes the license for api & server patches,
-found in `./patches` and its subdirectories except when noted otherwise.
-
-The fork is based off of PaperMC's fork example found [here](https://github.com/PaperMC/paperweight-examples).
-As such, it contains modifications to it in this project, please see the repository for license information
-of modified files.
+继承 Paper / Folia 的 GPL-3.0 许可；补丁部分的授权说明见 PATCHES-LICENSE。

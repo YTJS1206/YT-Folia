@@ -1,0 +1,31 @@
+From: YTFolia <ytsj1206@users.noreply.github.com>
+Subject: [PATCH] YTFolia: 恢复命令方块执行
+
+Folia 在 BaseCommandBlock.performCommand 开头写死了一行
+
+    if (true) return false; // Folia - region threading
+
+导致命令方块（以及命令方块矿车）永远不执行任何命令：界面能打开、命令能填、
+能保存，但方块永远不会动作，矿车也一样。
+
+这里把这行去掉，恢复原版的执行流程。
+
+安全性说明：performCommand 只有三个调用方，全都跑在命令方块自身所属区域的
+区域线程上，不会跨线程：
+  - CommandBlock.tick(...)          —— 方块 tick，由拥有该区块的区域线程调度
+  - CommandBlock.executeChain(...)  —— 连锁方块，在同一 tick 内顺着朝向推进
+  - MinecartCommandBlock.tick(...)  —— 实体 tick，跑在实体所属区域线程
+这和玩家自己敲指令是同一条线程，因此可以直接恢复执行。
+
+diff --git a/net/minecraft/world/level/BaseCommandBlock.java b/net/minecraft/world/level/BaseCommandBlock.java
+--- a/net/minecraft/world/level/BaseCommandBlock.java
++++ b/net/minecraft/world/level/BaseCommandBlock.java
+@@ -91,7 +91,7 @@ public abstract class BaseCommandBlock {
+     }
+ 
+     public boolean performCommand(ServerLevel level) {
+-        if (true) return false; // Folia - region threading
++        // YTFolia - 命令方块解锁：去掉 Folia 的硬禁用，恢复原版执行流程（调用方都在本区域线程上）
+         if (level.getGameTime() == this.lastExecution) {
+             return false;
+         } else if ("Searge".equalsIgnoreCase(this.command)) {
