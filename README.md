@@ -1,148 +1,74 @@
 <div align=center>
     <img src="./folia.png">
     <br /><br />
-    <p><a href="https://github.com/PaperMC/Paper">Paper</a> 的分支，为专用服务器添加了区域化多线程。</p>
+    <p>A fork of <a href="https://github.com/PaperMC/Folia">PaperMC/Folia</a> with the fixes and features a real server needs.</p>
 </div>
 
-概述
+# YT-Folia
 
-Folia 会将附近已加载的区块分组，形成一个“独立区域”。
-关于 Folia 如何对附近区块进行分组的准确细节，请参阅 PaperMC 文档。
-每个独立区域都有自己的 tick 循环，并按照常规 Minecraft tick 速率（20TPS）进行 tick。
-这些 tick 循环会在一个线程池中并行执行。现在不再有主线程，
-因为每个区域实际上都有自己的“主线程”，负责执行整个 tick 循环。
+This repository hosts YTFolia, a fork of PaperMC/Folia. Upstream Folia gives you
+regionised multithreading, but it is built for vanilla-only English servers: the
+server GUI is partly broken, redstone contraptions that cross region borders stop
+working, /save-all throws thread errors, /setworldspawn cannot give you an exact
+respawn point, and many commands are simply disabled.
 
-对于玩家分布很分散的服务器，Folia 会创建许多分散的区域，并在一个可配置大小的线程池上并行地对它们进行 tick。因此，Folia 应该能很好地扩展到这类服务器。
+YTFolia fixes those and adds the things a production server expects, while keeping
+everything else identical to upstream Folia.
 
-Folia 也是一个独立项目，在可预见的未来不会合并进 Paper。
+There are two builds of every version: a Chinese build (中文版) and an English build.
+They share the same features; the Chinese build additionally uses Chinese
+configuration file names and Chinese in-game messages, while the English build keeps
+the upstream English configuration file names and English messages.
 
-更详细但更抽象的概述：项目概述。
+## Branches
 
-常见问题
+| Branch | Minecraft | Language | Java | Notes |
+| --- | --- | --- | --- | --- |
+| ver/1.21.11-zh | 1.21.11 | 中文 | 21 | 中文配置文件名、中文提示 |
+| ver/1.21.11-en | 1.21.11 | English | 21 | upstream config names, English messages |
+| ver/26.3-zh | 26.3 | 中文 | 25 | 26.3 源码布局，含 /plugins reload |
+| ver/26.3-en | 26.3 | English | 25 | same, English |
 
-哪些服务器类型能从 Folia 中受益？
+Each branch has its own README with the full feature list, configuration reference
+and build instructions. Prebuilt jars are attached to the Releases page.
 
-自然会让玩家分散的服务器类型，比如空岛或 SMP，将从 Folia 中受益最多。服务器也应当有相当数量的玩家。
+## 中文说明
 
-Folia 最适合在什么硬件上运行？
+YTFolia 是 PaperMC/Folia 的分支，面向实际开服场景。Folia 的区域化多线程很强，
+但它是按“纯原版 + 英文服”设计的：服务端 GUI 的玩家列表和 MSPT 显示不对、跨区域的
+红石机器失效、/save-all 会报线程错误、/setworldspawn 做不到精确复活点、
+大量原版指令被禁用。YTFolia 把这些补齐，其余保持和上游 Folia 一致。
 
-理想情况下，至少要有 16 个核心（不是线程）。
+每个版本都有中文版和英文版两个分支，功能相同：
 
-如何最好地配置 Folia？
+- 中文版用中文配置文件名（全局配置.yml 等）和中文提示。
+- 英文版沿用上游英文配置文件名（paper-global.yml 等），提示、注释全部英文。
 
-首先，建议预生成世界，这样可以大幅减少所需的区块系统工作线程数量。
+两个版本的服务端图标都用 Folia 官方图标，没有换成 YT 的图标。
 
-以下是根据 Folia 发布前我们在测试服务器上所做测试得出的非常粗略的估算，该测试服务器峰值约有 330 名玩家。因此，这并不精确，还需要进一步调优——仅将其作为起点。
+## What is in the box
 
-应考虑到机器上可用的总核心数。然后为以下项目分配线程：
+- 服务端 GUI 修复：Players 面板、Avg tick(MSPT)、TPS 显示真实数据
+- 区域 MSPT：/regionmspt 动作栏 + 区域边界粒子 + YTFoliaTab 占位符接口
+- 生电机器：刷地毯机、破基岩机、无头活塞，可开关
+- 区域线程安全的 /save-all 与 /save-all flush
+- 恢复 23 条被上游禁用的原版指令，控制台执行自动排到区域线程
+- 命令方块恢复执行
+- /setworldspawn 精确复活点（自动 respawn_radius=0，记录执行者朝向）
+- /tick freeze 真正生效
+- 计分板跨区域解锁
+- 世界卸载 / 运行时创建世界修复
+- 26.3 版另有 /plugins reload
 
-· netty IO：每 200-300 名玩家约 4 个
-· 区块系统 IO 线程：每 200-300 名玩家约 3 个
-· 如果已预生成，区块系统工作线程：每 200-300 名玩家约 2 个
-· 如果未预生成，区块系统工作线程没有最佳估算值，因为在我们运行的测试服务器上，我们给了 16 个线程，但在约 300 名玩家时区块生成仍然很慢。
-· GC 设置：？？？？但是，GC 设置确实会分配并发线程，你需要确切知道有多少。这通常通过 -XX:ConcGCThreads=n 标志设置。不要将此标志与 -XX:ParallelGCThreads=n 混淆，因为并行 GC 线程只在应用程序被 GC 暂停时运行，因此不应计入。
+## Building
 
-完成所有这些分配后，系统剩余核心直到 80% 分配率（总分配线程数 < 可用 CPU 的 80%）都可以分配给 tickthreads（在全局配置中的 threaded-regions.threads 下）。
+See the README of the branch you want. In short:
 
-不应分配超过 80% 核心的原因是，插件甚至服务器可能会使用你无法配置甚至无法预测的额外线程。
+    ./gradlew applyAllPatches
+    ./gradlew createMojmapPaperclipJar
 
-此外，以上全都是基于玩家数量的粗略猜测，但线程分配很可能并不理想，你需要根据最终看到的线程使用情况进行调优。
+Use Java 21 for 1.21.11 and Java 25 for 26.3, and run the two steps separately.
 
-插件兼容性
+## License
 
-不再有主线程。我预计每一个现有插件都需要某种程度的修改才能在 Folia 中运行。此外，任何形式的多线程都会在插件持有的数据中引入可能的竞态条件——所以，必然会有需要修改的地方。
-
-因此，请将兼容性预期设为 0。
-
-API 计划
-
-目前，有大量 API 依赖主线程。
-我预计基本上没有任何与 Paper 兼容的插件会与 Folia 兼容。不过，有计划添加 API，使 Folia 插件能够与 Paper 兼容。
-
-例如，Bukkit Scheduler。Bukkit Scheduler 本质上依赖单一主线程。Folia 的 RegionScheduler 和 Folia 的 EntityScheduler 允许将任务调度到“拥有”某个位置或某个实体的区域的“下一 tick”。这些可以在普通 Paper 上实现，只是它们会调度到主线程——在两种情况下，任务的执行都会发生在“拥有”该位置或实体的线程上。这个概念普遍适用，因为当前 Paper（单线程）可以被视为一个巨大的“区域”，涵盖所有世界中的所有区块。
-
-目前尚未决定是直接将此 API 添加到 Paper 本身，还是添加到 Paperlib。
-
-新规则
-
-首先，Folia 会破坏许多插件。为了帮助用户判断哪些插件可用，只有被作者明确标记为可与 Folia 一起工作的插件才会被加载。通过在插件的 plugin.yml 中添加
-folia-supported: true，插件作者可以将自己的插件标记为兼容区域化多线程。
-
-另一条重要规则是，区域是并行 tick，而不是并发 tick。它们不共享数据，也不期望共享数据，共享数据会导致数据损坏。
-在一个区域中运行的代码在任何情况下都不能访问或修改另一个区域中的数据。仅仅因为名称中有多线程，并不意味着现在所有东西都是线程安全的。事实上，只有少数东西被做成线程安全以使其成为可能。随着时间的推移，线程上下文检查的数量只会增加，即使这会带来性能损失——没有人会使用或开发一个漏洞百出的服务器平台，而预防和发现这些 bug 的唯一方法，就是让错误访问在错误访问的源头硬性失败。
-
-这意味着兼容 Folia 的插件需要利用 RegionScheduler 和 EntityScheduler 之类的 API，以确保其代码在正确的线程上下文中运行。
-
-一般来说，可以安全地假设一个区域拥有事件源周围约 8 个区块范围内的区块数据（例如，玩家破坏方块，可能可以访问该方块周围 8 个区块）。但这并不保证——插件应利用即将推出的线程检查 API 来确保行为正确。
-
-线程安全的唯一保证来自这样一个事实：单个区域拥有某些区块中的数据——并且如果该区域正在 tick，那么它就可以完全访问该数据。该数据具体是实体/区块/POI 数据，与任何插件数据完全无关。
-
-普通的多线程规则适用于插件存储/访问自己或其他插件的数据——事件/命令等会在并行中调用，因为区域是在并行中 tick 的（我们不能以同步方式调用它们，因为这会带来死锁问题并削弱性能）。没有简单的解决办法，这完全取决于正在访问什么数据。有时并发集合（如 ConcurrentHashMap）就足够了，而经常粗心使用并发集合只会掩盖线程问题，之后这些问题会变得几乎无法调试。
-
-当前新增的 API
-
-要正确理解 API 新增内容，请阅读
-项目概述。
-
-· RegionScheduler、AsyncScheduler、GlobalRegionScheduler 和 EntityScheduler，作为 BukkitScheduler 的替代品。
-  实体调度器通过 Entity#getScheduler 获取，其余调度器可以从 Bukkit/Server 类中获取。
-· Bukkit#isOwnedByCurrentRegion 用于测试当前 tick 的区域是否拥有某些位置/实体
-
-API 的线程上下文
-
-要正确理解 API 新增内容，请阅读
-项目概述。
-
-一般经验规则：
-
-1. 实体/玩家的命令会在拥有该实体/玩家的区域上调用。控制台命令在全局区域上执行。
-2. 涉及单个实体的事件（例如玩家破坏/放置方块）会在拥有该实体的区域上调用。涉及对实体执行操作的事件（例如实体受伤）会在拥有目标实体的区域上调用。
-3. 事件的 async 修饰符已弃用——从区域或全局区域触发的所有事件都被视为同步，即使现在不再有主线程。
-
-当前损坏的 API
-
-· 大多数与传送门/玩家重生/部分玩家登录 API 交互的 API 已损坏。
-· 所有计分板 API 都被视为损坏（这是全局状态，我还没想好如何正确实现）
-· 世界加载/卸载
-· Entity#teleport。这在任何情况下都绝不会恢复，请使用 teleportAsync
-· 可能还有更多
-
-计划新增的 API
-
-· 真正的异步事件。这将允许事件结果稍后在不同线程上下文中完成。这是实现某些功能所必需的，比如出生点选择，因为在区域外访问区块数据时需要异步区块加载。
-· 世界加载/卸载
-· 后续还有更多
-
-计划中的 API 变更
-
-· 全面采用超级激进的线程检查。这对于防止插件开发者发布可能以完全无法诊断的方式随机破坏服务器随机部分的代码是绝对必要的。
-· 后续还有更多
-
-Maven 信息
-
-· Maven 仓库（用于 folia-api）：
-
-```xml
-<repository>
-    <id>papermc</id>
-    <url>https://repo.papermc.io/repository/maven-public/</url>
-</repository>
-```
-
-· 构件信息：
-
-```xml
-<dependency>
-    <groupId>dev.folia</groupId>
-    <artifactId>folia-api</artifactId>
-    <version>1.20.1-R0.1-SNAPSHOT</version>
-    <scope>provided</scope>
-</dependency>
-```
-
-许可证
-
-PATCHES-LICENSE 文件描述了 ./patches 及其子目录中找到的 api 与服务器补丁的许可证，除非另有说明。
-
-本分支基于 PaperMC 的 fork 示例，见此处。
-因此，本项目包含对其的修改；修改文件的许可证信息请参阅仓库。
+GPL-3.0, inherited from Paper and Folia.
