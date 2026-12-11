@@ -17,3 +17,7 @@ build
 /folia-checkstyle/build.gradle.kts
 
 .idea/
+
+# YTFolia local build output
+/YTFolia服务端/
+/编译产物/
